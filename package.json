@@ -10,6 +10,7 @@
   "main": "lib/main.js",
   "scripts": {
     "build": "tsc",
+    "typecheck": "tsc -p tsconfig.test.json",
     "lint": "eslint .",
     "format": "prettier --write **/*.ts",
     "format-check": "prettier --check **/*.ts",
@@ -17,7 +18,7 @@
     "test": "vitest run --coverage __tests__/main.test.ts",
     "test-integration": "vitest run __tests__/integration.test.ts",
     "test-all": "vitest run --coverage",
-    "all": "npm run build && npm run format && npm run lint && npm run package && npm test"
+    "all": "npm run build && npm run typecheck && npm run format && npm run lint && npm run package && npm test"
   },
   "repository": {
     "type": "git",

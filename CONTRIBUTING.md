@@ -23,13 +23,14 @@ How to build, test, and release this action.
 ```bash
 npm ci                    # install exact deps from package-lock.json
 npm run build             # tsc: src/*.ts -> lib/*.js (type-check)
+npm run typecheck         # type-check src, tests and configs (vitest does not)
 npm test                  # unit tests (__tests__/main.test.ts) + coverage
 npm run test-integration  # integration tests: real install, and runs dist/index.js end to end (run 'npm run package' first)
 npm run format            # prettier --write
 npm run format-check      # prettier --check
 npm run lint              # eslint (eslint.config.mjs)
 npm run package           # ncc bundles everything into dist/index.js
-npm run all               # build + format + lint + package + test (what CI's test-build.yml runs)
+npm run all               # build + typecheck + format + lint + package + test (what CI's test-build.yml runs)
 ```
 
 Notes:
