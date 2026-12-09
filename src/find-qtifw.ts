@@ -30,12 +30,19 @@ export function getOnlineRepoOsFolder(platform: string, arch: string): string {
 
 // GET a URL as text. download.qt.io occasionally drops a request, so retry
 // network errors and 5xx/429 responses a few times. Other 4xx fail right away.
-export async function httpGet(url: string, maxAttempts = 3): Promise<string> {
+export async function httpGet(
+  url: string,
+  maxAttempts = 3,
+  timeoutMs = 30000
+): Promise<string> {
   let lastError = '';
   for (let attempt = 1; attempt <= maxAttempts; ++attempt) {
     let retryable = true;
     try {
-      const response = await fetch(url);
+      // Without a timeout, a stalled connection only fails after undici's default 300s
+      const response = await fetch(url, {
+        signal: AbortSignal.timeout(timeoutMs)
+      });
       if (response.ok) {
         return await response.text();
       }

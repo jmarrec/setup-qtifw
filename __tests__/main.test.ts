@@ -157,6 +157,23 @@ test('httpGet retries then fails on network errors', async () => {
   expect(Date.now() - start).toBeGreaterThanOrEqual(1000);
 });
 
+test('httpGet times out on a stalled connection', async () => {
+  // Accept connections but never answer
+  const sockets: net.Socket[] = [];
+  const server = net.createServer(socket => sockets.push(socket));
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as net.AddressInfo).port;
+  try {
+    await expect(
+      findQtIFW.httpGet(`http://127.0.0.1:${port}/`, 1, 200)
+    ).rejects.toMatch(/Failed request to .*: .*timeout/i);
+  } finally {
+    // close() waits for open connections: destroy them first
+    sockets.forEach(socket => socket.destroy());
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
 test('getIfwFolderForVersion', () => {
   expect(findQtIFW.getIfwFolderForVersion('4.11.1')).toEqual('tools_ifw_411');
   expect(findQtIFW.getIfwFolderForVersion('4.8.1')).toEqual('tools_ifw_48');
