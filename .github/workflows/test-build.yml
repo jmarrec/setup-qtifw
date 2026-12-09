@@ -12,7 +12,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: |
-          npm install
-      - run: |
-          npm run all
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run all
+
+      # npm run all reformats the code and rebuilds dist/: both must already be committed
+      - name: Check that dist/ and formatting are up to date
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            git status --short
+            git diff --stat
+            echo "::error::Uncommitted changes after 'npm run all': run it locally and commit the result (dist/ and/or formatting)"
+            exit 1
+          fi

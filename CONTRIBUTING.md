@@ -4,7 +4,7 @@ How to build, test, and release this action.
 
 ## Prerequisites
 
-- Node.js (22+ works for building; the action itself runs with `node24` on GitHub, see `action.yml`)
+- Node.js 24+ (the action runs with `node24` on GitHub, see `action.yml`; CI builds with Node 24)
 - npm
 
 ## Layout
@@ -12,7 +12,7 @@ How to build, test, and release this action.
 | Path                 | What                                                                   |
 |----------------------|------------------------------------------------------------------------|
 | `src/*.ts`           | TypeScript sources (`main.ts` is the entry point)                      |
-| `__tests__/`         | Jest tests (`main.test.ts` = unit, `integration.test.ts` = real install) |
+| `__tests__/`         | Vitest tests (`main.test.ts` = unit, `integration.test.ts` = real install), `fixtures/` = saved online repository pages for offline tests |
 | `lib/`               | `tsc` output (not committed)                                           |
 | `dist/`              | **Bundled action that GitHub actually runs. Committed.**               |
 | `action.yml`         | Action definition, points at `dist/index.js`                           |
@@ -23,18 +23,20 @@ How to build, test, and release this action.
 ```bash
 npm ci                    # install exact deps from package-lock.json
 npm run build             # tsc: src/*.ts -> lib/*.js (type-check)
+npm run typecheck         # type-check src, tests and configs (vitest does not)
 npm test                  # unit tests (__tests__/main.test.ts) + coverage
-npm run test-integration  # integration tests (downloads and installs QtIFW for real)
+npm run test-integration  # integration tests: real install, and runs dist/index.js end to end (run 'npm run package' first)
 npm run format            # prettier --write
 npm run format-check      # prettier --check
+npm run lint              # eslint (eslint.config.mjs)
 npm run package           # ncc bundles everything into dist/index.js
-npm run all               # build + format + package + test (what CI's test-build.yml runs)
+npm run all               # build + typecheck + format + lint + package + test (what CI's test-build.yml runs)
 ```
 
 Notes:
 
-- The unit tests hit `download.qt.io` over the network, so they break when Qt reorganizes its download server.
-- A Jest "open handles" warning from axios is expected and harmless.
+- Most unit tests hit `download.qt.io` over the network, so they break when Qt reorganizes its download server. The parsing tests run offline against `__tests__/fixtures/`.
+- Run a single test with `npx vitest run -t "<test name>"`.
 
 ## ⚠️ Always rebuild `dist/` before committing
 

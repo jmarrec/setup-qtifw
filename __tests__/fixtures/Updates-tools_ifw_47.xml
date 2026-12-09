@@ -1,0 +1,20 @@
+<Updates>
+ <ApplicationName>{AnyApplication}</ApplicationName>
+ <ApplicationVersion>1.0.0</ApplicationVersion>
+ <Checksum>true</Checksum>
+ <PackageUpdate>
+  <Name>qt.tools.ifw.47</Name>
+  <DisplayName>Qt Installer Framework 4.7</DisplayName>
+  <Description>The Qt Installer Framework provides a set of tools and utilities to create installers for the supported desktop Qt platforms: Linux, Microsoft Windows, and macOS.</Description>
+  <Version>4.7.0-0-202402231255</Version>
+  <ReleaseDate>2024-02-23</ReleaseDate>
+  <Default>false</Default>
+  <SortingPriority>470</SortingPriority>
+  <TreeName moveChildren="true">developertools.ifw_main.releases.47</TreeName>
+  <DownloadableArchives>ifw-linux-x64.7z</DownloadableArchives>
+  <UpdateFile CompressedSize="59615323" OS="Any" UncompressedSize="183848689"/>
+  <SHA1>e2b2391bdcfb4863f5ba288b5ac549388d6dfdff</SHA1>
+ </PackageUpdate>
+ <SHA1>e2b2391bdcfb4863f5ba288b5ac549388d6dfdff</SHA1>
+ <MetadataName>2024-02-23-1258_meta.7z</MetadataName>
+</Updates>

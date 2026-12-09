@@ -1,0 +1,26 @@
+<Updates>
+ <ApplicationName>{AnyApplication}</ApplicationName>
+ <ApplicationVersion>1.0.0</ApplicationVersion>
+ <Checksum>true</Checksum>
+ <PackageUpdate>
+  <Name>qt.tools.ifw.411</Name>
+  <DisplayName>Qt Installer Framework 4.11</DisplayName>
+  <Description>The Qt Installer Framework provides a set of tools and utilities to create installers for the supported desktop Qt platforms: Linux, Microsoft Windows, and macOS.</Description>
+  <Version>4.11.1-0-202612021339</Version>
+  <ReleaseDate>2026-12-02</ReleaseDate>
+  <Default>false</Default>
+  <SortingPriority>4111</SortingPriority>
+  <TreeName moveChildren="true">developertools.ifw_main.releases.411</TreeName>
+  <DownloadableArchives>ifw-linux-x64.7z</DownloadableArchives>
+  <UpdateFile CompressedSize="66764038" OS="Any" UncompressedSize="221014849"/>
+  <Operations>
+   <Operation name="Extract">
+    <Argument>@TargetDir@/Tools/QtInstallerFramework/4.11</Argument>
+    <Argument>ifw-linux-x64.7z</Argument>
+   </Operation>
+  </Operations>
+  <SHA1>7b601b9caaf41d79900c7faa634f4c58184b4cc5</SHA1>
+ </PackageUpdate>
+ <SHA1>d97c4e8fc41259c75ddac365a2d4c6a84fdc1950</SHA1>
+ <MetadataName>2026-12-02-1345_meta.7z</MetadataName>
+</Updates>

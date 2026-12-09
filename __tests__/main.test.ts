@@ -1,11 +1,17 @@
-import * as findQtIFW from '../src/find-qtifw';
-import * as installQtIFW from '../src/install-qtifw';
+import {expect, it, test} from 'vitest';
+import * as findQtIFW from '../src/find-qtifw.js';
+import * as installQtIFW from '../src/install-qtifw.js';
+import {errorMessage} from '../src/utils.js';
 
 import * as path from 'path';
+import {fileURLToPath} from 'url';
 import * as fs from 'fs';
 import * as os from 'os';
+import * as http from 'http';
+import * as net from 'net';
 import * as semver from 'semver';
-import axios from 'axios';
+
+const DIRNAME = path.dirname(fileURLToPath(import.meta.url));
 
 test('getOnlineRepoOsFolder', () => {
   expect(findQtIFW.getOnlineRepoOsFolder('linux', 'x64')).toEqual('linux_x64');
@@ -23,11 +29,77 @@ test('getOnlineRepoOsFolder', () => {
   expect(() => findQtIFW.getOnlineRepoOsFolder('aix', 'x64')).toThrow();
 });
 
+const FIXTURES = path.join(DIRNAME, 'fixtures');
+
+test('parseIfwFolders (offline)', () => {
+  // Real listing of linux_x64/ifw/ as of 2026-12
+  const html = fs.readFileSync(path.join(FIXTURES, 'ifw-listing.html'), 'utf8');
+  expect(findQtIFW.parseIfwFolders(html)).toEqual([
+    'tools_ifw_411',
+    'tools_ifw_410',
+    'tools_ifw_49',
+    'tools_ifw_48',
+    'tools_ifw_47'
+  ]);
+  expect(findQtIFW.parseIfwFolders('<html><body>nope</body></html>')).toEqual(
+    []
+  );
+});
+
+test.each([
+  ['tools_ifw_47', 'qt.tools.ifw.47', '4.7.0-0-202402231255', '4.7.0'],
+  ['tools_ifw_411', 'qt.tools.ifw.411', '4.11.1-0-202612021339', '4.11.1']
+])('parseIfwPackage %s (offline)', (folder, name, fullVersion, version) => {
+  // 4.7 has no <Operations>, 4.11 has one
+  const xml = fs.readFileSync(
+    path.join(FIXTURES, `Updates-${folder}.xml`),
+    'utf8'
+  );
+  const pkg = findQtIFW.parseIfwPackage(xml, folder);
+  expect(pkg).not.toBeNull();
+  expect(pkg?.folder).toEqual(folder);
+  expect(pkg?.name).toEqual(name);
+  expect(pkg?.fullVersion).toEqual(fullVersion);
+  expect(pkg?.version.version).toEqual(version);
+  expect(pkg?.archive).toEqual('ifw-linux-x64.7z');
+});
+
+test('parseIfwPackage returns null on unexpected content', () => {
+  expect(findQtIFW.parseIfwPackage('<Updates></Updates>', 'x')).toBeNull();
+  expect(findQtIFW.parseIfwPackage('not xml at all', 'x')).toBeNull();
+});
+
 test('listIfwFolders', async () => {
   const folders = await findQtIFW.listIfwFolders('linux_x64');
   expect(folders).toEqual(
     expect.arrayContaining(['tools_ifw_47', 'tools_ifw_48', 'tools_ifw_411'])
   );
+});
+
+test('getIfwPackages skips folders that fail', async () => {
+  const fakeGetPackage = async (osFolder: string, folder: string) => {
+    if (folder === 'tools_ifw_412') {
+      throw `Failed request to '.../${folder}/Updates.xml': HTTP 404 Not Found`;
+    }
+    return findQtIFW.parseIfwPackage(
+      fs.readFileSync(path.join(FIXTURES, `Updates-${folder}.xml`), 'utf8'),
+      folder
+    ) as findQtIFW.IIfwPackage;
+  };
+  const packages = await findQtIFW.getIfwPackages(
+    'linux_x64',
+    ['tools_ifw_47', 'tools_ifw_411', 'tools_ifw_412'],
+    fakeGetPackage
+  );
+  expect(packages.map(p => p.folder)).toEqual([
+    'tools_ifw_47',
+    'tools_ifw_411'
+  ]);
+
+  // But fail if nothing could be read
+  await expect(
+    findQtIFW.getIfwPackages('linux_x64', ['tools_ifw_412'], fakeGetPackage)
+  ).rejects.toMatch(/Could not read any QtIFW version for 'linux_x64'/);
 });
 
 test('getIfwPackage', async () => {
@@ -86,6 +158,78 @@ it('should test async errors', async () => {
     .toThrow(
       /Invalid version given: available versions for 'linux_x64' are: \d.{10,}/
     );
+});
+
+test('httpGet does not retry on a 404', async () => {
+  let requests = 0;
+  const server = http.createServer((req, res) => {
+    requests++;
+    res.writeHead(404).end('not here');
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as net.AddressInfo).port;
+  try {
+    await expect(
+      findQtIFW.httpGet(`http://127.0.0.1:${port}/`)
+    ).rejects.toMatch(/Failed request to .*: HTTP 404/);
+    expect(requests).toEqual(1);
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('httpGet retries on a 503', async () => {
+  let requests = 0;
+  const server = http.createServer((req, res) => {
+    requests++;
+    if (requests === 1) {
+      res.writeHead(503).end('busy');
+    } else {
+      res.writeHead(200).end('ok');
+    }
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as net.AddressInfo).port;
+  try {
+    expect(await findQtIFW.httpGet(`http://127.0.0.1:${port}/`)).toEqual('ok');
+    expect(requests).toEqual(2);
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('httpGet retries then fails on network errors', async () => {
+  // Grab a free port, then close it so the connection is refused
+  const server = net.createServer();
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as net.AddressInfo).port;
+  await new Promise(resolve => server.close(resolve));
+
+  const start = Date.now();
+  await expect(
+    findQtIFW.httpGet(`http://127.0.0.1:${port}/`, 2)
+  ).rejects.toMatch(/Failed request to .*: .*ECONNREFUSED/);
+  // One retry, after a 1s delay
+  expect(Date.now() - start).toBeGreaterThanOrEqual(1000);
+});
+
+test('httpGet times out on a stalled connection', async () => {
+  // Accept connections but never answer
+  const sockets: net.Socket[] = [];
+  const server = net.createServer(socket => sockets.push(socket));
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as net.AddressInfo).port;
+  try {
+    await expect(
+      findQtIFW.httpGet(`http://127.0.0.1:${port}/`, 1, 200)
+    ).rejects.toMatch(/Failed request to .*: .*timeout/i);
+  } finally {
+    // close() waits for open connections: destroy them first
+    sockets.forEach(socket => socket.destroy());
+    await new Promise(resolve => server.close(resolve));
+  }
 });
 
 test('getIfwFolderForVersion', () => {
@@ -170,7 +314,7 @@ test('getArchiveLinkForSpecificVersion URL actually exists', async () => {
     'linux',
     'x64'
   );
-  const resp = await axios.head(res.url);
+  const resp = await fetch(res.url, {method: 'HEAD'});
   expect(resp.status).toEqual(200);
 });
 
@@ -227,4 +371,10 @@ test('findBinDir returns null when not found', () => {
   } finally {
     fs.rmSync(root, {recursive: true, force: true});
   }
+});
+
+test('errorMessage handles Error objects and plain strings', () => {
+  expect(errorMessage(new Error('boom'))).toEqual('boom');
+  // We throw plain strings in places: those have no .message
+  expect(errorMessage('plain string')).toEqual('plain string');
 });

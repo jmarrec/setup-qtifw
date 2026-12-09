@@ -1,16 +1,15 @@
 import * as core from '@actions/core';
 import * as semver from 'semver';
-import axios, {AxiosResponse, AxiosError} from 'axios';
-import cheerio from 'cheerio';
-// import {AxiosResponse, AxiosError} from 'axios'
+import * as cheerio from 'cheerio/slim';
 
 import {
   PLATFORM,
   ARCH,
   PLATFORM_WINDOWS,
   PLATFORM_DARWIN,
-  PLATFORM_LINUX
-} from './utils';
+  PLATFORM_LINUX,
+  errorMessage
+} from './utils.js';
 
 // The prebuilt QtIFW binaries live in the online repository used by the Qt
 // Online Installer: <ROOT>/<os>/ifw/tools_ifw_<MAJMIN>/Updates.xml
@@ -29,23 +28,50 @@ export function getOnlineRepoOsFolder(platform: string, arch: string): string {
   throw `Unknown platform '${platform}'`;
 }
 
-async function httpGet(url: string): Promise<string> {
-  return axios
-    .get(url, {responseType: 'text'})
-    .then((response: AxiosResponse) => response.data)
-    .catch((error: AxiosError) => {
-      core.error(error);
-      throw `Failed request to '${url}'`;
-    });
+// GET a URL as text. download.qt.io occasionally drops a request, so retry
+// network errors and 5xx/429 responses a few times. Other 4xx fail right away.
+export async function httpGet(
+  url: string,
+  maxAttempts = 3,
+  timeoutMs = 30000
+): Promise<string> {
+  let lastError = '';
+  for (let attempt = 1; attempt <= maxAttempts; ++attempt) {
+    let retryable = true;
+    try {
+      // Without a timeout, a stalled connection only fails after undici's default 300s
+      const response = await fetch(url, {
+        signal: AbortSignal.timeout(timeoutMs)
+      });
+      if (response.ok) {
+        return await response.text();
+      }
+      lastError = `HTTP ${response.status} ${response.statusText}`;
+      // Release the connection: an unread body keeps it open until garbage collected
+      await response.body?.cancel();
+      retryable = response.status >= 500 || response.status === 429;
+    } catch (error) {
+      // fetch throws 'fetch failed', with the actual reason (eg ECONNREFUSED) in its cause
+      const cause = (error as {cause?: unknown}).cause;
+      lastError = errorMessage(cause ?? error);
+    }
+    if (!retryable || attempt === maxAttempts) {
+      break;
+    }
+    core.warning(
+      `Request to '${url}' failed (${lastError}), attempt ${attempt} of ${maxAttempts}, retrying`
+    );
+    await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
+  }
+  throw `Failed request to '${url}': ${lastError}`;
 }
 
-// Returns the 'tools_ifw_XYZ' folder names available for this OS folder
-export async function listIfwFolders(osFolder: string): Promise<string[]> {
-  const indexUrl = `${ONLINE_REPO_URL}${osFolder}/ifw/`;
-  const html = await httpGet(indexUrl);
+// Extract the 'tools_ifw_XYZ' folder names from an online repository directory listing
+export function parseIfwFolders(html: string): string[] {
   const $ = cheerio.load(html);
   const folders: string[] = [];
-  $('table tbody tr td a').each((i, elem) => {
+  // Any link to a tools_ifw_XYZ/ folder (don't rely on the table structure: eg htmlparser2 adds no implicit <tbody>)
+  $('a[href]').each((i, elem) => {
     const href = $(elem).attr('href');
     const m = href?.match(/^(tools_ifw_\d+)\/$/);
     if (m) {
@@ -53,6 +79,11 @@ export async function listIfwFolders(osFolder: string): Promise<string[]> {
     }
   });
   return folders;
+}
+
+// Returns the 'tools_ifw_XYZ' folder names available for this OS folder
+export async function listIfwFolders(osFolder: string): Promise<string[]> {
+  return parseIfwFolders(await httpGet(`${ONLINE_REPO_URL}${osFolder}/ifw/`));
 }
 
 // Info about the single package listed in a tools_ifw_XYZ/Updates.xml
@@ -64,22 +95,57 @@ export interface IIfwPackage {
   archive: string; // eg 'ifw-linux-x64.7z'
 }
 
-export async function getIfwPackage(
-  osFolder: string,
+// Parse the first <PackageUpdate> of an Updates.xml. Returns null if it can't
+export function parseIfwPackage(
+  xml: string,
   folder: string
-): Promise<IIfwPackage> {
-  const updatesUrl = `${ONLINE_REPO_URL}${osFolder}/ifw/${folder}/Updates.xml`;
-  const xml = await httpGet(updatesUrl);
-  const $ = cheerio.load(xml, {xmlMode: true});
+): IIfwPackage | null {
+  const $ = cheerio.load(xml, {xml: true});
   const pkg = $('Updates > PackageUpdate').first();
   const name = pkg.children('Name').text().trim();
   const fullVersion = pkg.children('Version').text().trim();
   const archive = pkg.children('DownloadableArchives').text().trim();
   const version = semver.coerce(fullVersion);
   if (!name || !fullVersion || !archive || version == null) {
-    throw `Could not parse package info from '${updatesUrl}'`;
+    return null;
   }
   return {folder, name, fullVersion, version, archive};
+}
+
+export async function getIfwPackage(
+  osFolder: string,
+  folder: string
+): Promise<IIfwPackage> {
+  const updatesUrl = `${ONLINE_REPO_URL}${osFolder}/ifw/${folder}/Updates.xml`;
+  const pkg = parseIfwPackage(await httpGet(updatesUrl), folder);
+  if (pkg == null) {
+    throw `Could not parse package info from '${updatesUrl}'`;
+  }
+  return pkg;
+}
+
+// Skip (with a warning) any folder we can't read, eg a new version being uploaded,
+// so that one broken folder doesn't make every version unavailable
+export async function getIfwPackages(
+  osFolder: string,
+  folders: string[],
+  getPackage: typeof getIfwPackage = getIfwPackage
+): Promise<IIfwPackage[]> {
+  const results = await Promise.allSettled(
+    folders.map(async folder => getPackage(osFolder, folder))
+  );
+  const packages: IIfwPackage[] = [];
+  results.forEach((result, i) => {
+    if (result.status === 'fulfilled') {
+      packages.push(result.value);
+    } else {
+      core.warning(`Skipping '${folders[i]}': ${errorMessage(result.reason)}`);
+    }
+  });
+  if (packages.length === 0) {
+    throw `Could not read any QtIFW version for '${osFolder}'`;
+  }
+  return packages;
 }
 
 export async function requestQtIndex(
@@ -89,9 +155,7 @@ export async function requestQtIndex(
 ): Promise<string> {
   const osFolder = getOnlineRepoOsFolder(platform, arch);
   const folders = await listIfwFolders(osFolder);
-  const packages = await Promise.all(
-    folders.map(async folder => getIfwPackage(osFolder, folder))
-  );
+  const packages = await getIfwPackages(osFolder, folders);
   const versions = packages.map(p => p.version);
 
   const maxVersion = semver.maxSatisfying(versions, requestedVersion);

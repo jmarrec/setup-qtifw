@@ -1,0 +1,10 @@
+{
+  // Type-check only (vitest strips types without checking them): src, tests and configs
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "."
+  },
+  "include": ["src", "__tests__", "vitest.config.mts"],
+  "exclude": ["node_modules"]
+}

@@ -5,10 +5,9 @@ import * as core from '@actions/core';
 import * as tc from '@actions/tool-cache';
 import * as exec from '@actions/exec';
 import * as io from '@actions/io';
-import {v4 as uuidV4} from 'uuid';
-import {IIfwArchive} from './find-qtifw';
+import {IIfwArchive} from './find-qtifw.js';
 
-import {IS_WINDOWS, IS_LINUX, ARCH} from './utils';
+import {IS_WINDOWS, IS_LINUX, ARCH, errorMessage} from './utils.js';
 
 export function getWorkingQtIFWWorkingDirectory() {
   let qtIFWPathDestDir: string;
@@ -17,7 +16,10 @@ export function getWorkingQtIFWWorkingDirectory() {
   } else {
     qtIFWPathDestDir = path.join(process.cwd(), '.tmp/');
     if (process.env['RUNNER_TEMP']) {
-      qtIFWPathDestDir = path.join(process.env['RUNNER_TEMP'], uuidV4());
+      qtIFWPathDestDir = path.join(
+        process.env['RUNNER_TEMP'],
+        crypto.randomUUID()
+      );
     }
   }
 
@@ -48,10 +50,10 @@ async function downloadArchive(
   let archivePath: string;
   try {
     archivePath = await tc.downloadTool(archive.url, destPath);
-  } catch (error: any) {
+  } catch (error) {
     // download.qt.io redirects to a mirror, try once more in case we got a bad one
     core.warning(
-      `Initial download failed '${archive.url}' with error: ${error.message}. Retrying once.`
+      `Initial download failed '${archive.url}' with error: ${errorMessage(error)}. Retrying once.`
     );
     if (fs.existsSync(destPath)) {
       fs.unlinkSync(destPath);
