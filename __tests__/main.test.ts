@@ -1,3 +1,4 @@
+import {expect, it, test} from 'vitest';
 import * as findQtIFW from '../src/find-qtifw';
 import * as installQtIFW from '../src/install-qtifw';
 

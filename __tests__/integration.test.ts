@@ -1,3 +1,4 @@
+import {expect, test} from 'vitest';
 import * as installQtIFW from '../src/install-qtifw';
 import * as findQtIFW from '../src/find-qtifw';
 import {deleteFolderRecursive} from '../src/utils';

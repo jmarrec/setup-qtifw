@@ -12,7 +12,7 @@ How to build, test, and release this action.
 | Path                 | What                                                                   |
 |----------------------|------------------------------------------------------------------------|
 | `src/*.ts`           | TypeScript sources (`main.ts` is the entry point)                      |
-| `__tests__/`         | Jest tests (`main.test.ts` = unit, `integration.test.ts` = real install) |
+| `__tests__/`         | Vitest tests (`main.test.ts` = unit, `integration.test.ts` = real install), `fixtures/` = saved online repository pages for offline tests |
 | `lib/`               | `tsc` output (not committed)                                           |
 | `dist/`              | **Bundled action that GitHub actually runs. Committed.**               |
 | `action.yml`         | Action definition, points at `dist/index.js`                           |
@@ -33,8 +33,8 @@ npm run all               # build + format + package + test (what CI's test-buil
 
 Notes:
 
-- The unit tests hit `download.qt.io` over the network, so they break when Qt reorganizes its download server.
-- A Jest "open handles" warning from axios is expected and harmless.
+- Most unit tests hit `download.qt.io` over the network, so they break when Qt reorganizes its download server. The parsing tests run offline against `__tests__/fixtures/`.
+- Run a single test with `npx vitest run -t "<test name>"`.
 
 ## ⚠️ Always rebuild `dist/` before committing
 
