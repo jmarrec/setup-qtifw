@@ -1,13 +1,14 @@
 import fs from 'fs';
 import * as path from 'path';
+import * as crypto from 'crypto';
 import * as core from '@actions/core';
 import * as tc from '@actions/tool-cache';
 import * as exec from '@actions/exec';
-import {getMirrorLinkForSpecificLink} from './find-qtifw';
+import * as io from '@actions/io';
 import {v4 as uuidV4} from 'uuid';
-import {ExecOptions} from '@actions/exec/lib/interfaces';
+import {IIfwArchive} from './find-qtifw';
 
-import {IS_DARWIN, IS_LINUX, QT_IFW_INSTALL_SCRIPT_QS, ARCH} from './utils';
+import {IS_WINDOWS, IS_LINUX, ARCH} from './utils';
 
 export function getWorkingQtIFWWorkingDirectory() {
   let qtIFWPathDestDir: string;
@@ -25,170 +26,125 @@ export function getWorkingQtIFWWorkingDirectory() {
   return qtIFWPathDestDir;
 }
 
-export async function installQtIFW(downloadUrl: string) {
-  core.info(`Download from "${downloadUrl}"`);
-
-  const qtIFWPathDestDir = getWorkingQtIFWWorkingDirectory();
-  const qtIFWPathDest = path.join(qtIFWPathDestDir, path.basename(downloadUrl));
-
-  let qtIFWPath: string = '';
-  if (fs.existsSync(qtIFWPathDest)) {
-    core.info(`File already exists at ${qtIFWPathDest}`);
-    qtIFWPath = qtIFWPathDest;
-  } else {
-    try {
-      qtIFWPath = await tc.downloadTool(downloadUrl, qtIFWPathDest);
-    } catch (error: any) {
-      core.warning(
-        `Initial download failed '${downloadUrl}' with error: ${error.message}`
-      );
-      downloadUrl = await getMirrorLinkForSpecificLink(downloadUrl);
-      core.info(`Selected mirror '${downloadUrl}'`);
-      qtIFWPath = await tc.downloadTool(downloadUrl, qtIFWPathDest);
-    }
-
-    core.info(`Downloaded installer at "${qtIFWPath}"`);
-  }
-  core.debug(`qtIFWPathDest=${qtIFWPathDest}`);
-
-  core.info(`Execute installer at ${qtIFWPath}`);
-  try {
-    await runInstallQtIFW(qtIFWPath);
-  } catch (error: any) {
-    core.error(`ERROR: ${error.message}`);
-  }
+export async function sha1sum(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha1');
+    fs.createReadStream(filePath)
+      .on('error', reject)
+      .on('data', chunk => hash.update(chunk))
+      .on('end', () => resolve(hash.digest('hex')));
+  });
 }
 
-async function runInstallQtIFW(qtIFWPath: string) {
-  const workingDirectory = path.dirname(qtIFWPath);
-  let exeName = path.basename(qtIFWPath);
-  core.info(
-    `qtIFWPath=${qtIFWPath}, workingDirectory=${workingDirectory}, exeName=${exeName}`
-  );
+async function downloadArchive(
+  archive: IIfwArchive,
+  destPath: string
+): Promise<string> {
+  if (fs.existsSync(destPath) && (await sha1sum(destPath)) === archive.sha1) {
+    core.info(`Archive already exists at ${destPath}`);
+    return destPath;
+  }
 
-  const scriptName = 'install_script_qtifw.qs';
+  let archivePath: string;
+  try {
+    archivePath = await tc.downloadTool(archive.url, destPath);
+  } catch (error: any) {
+    // download.qt.io redirects to a mirror, try once more in case we got a bad one
+    core.warning(
+      `Initial download failed '${archive.url}' with error: ${error.message}. Retrying once.`
+    );
+    if (fs.existsSync(destPath)) {
+      fs.unlinkSync(destPath);
+    }
+    archivePath = await tc.downloadTool(archive.url, destPath);
+  }
+  core.info(`Downloaded archive at "${archivePath}"`);
 
-  const options: ExecOptions = {
-    cwd: workingDirectory,
-    silent: true,
-    listeners: {
-      stdout: (data: Buffer) => {
-        core.info(data.toString().trim());
-      },
-      stderr: (data: Buffer) => {
-        core.error(data.toString().trim());
+  const actualSha1 = await sha1sum(archivePath);
+  if (actualSha1 !== archive.sha1) {
+    throw new Error(
+      `SHA1 mismatch for '${archivePath}': expected ${archive.sha1}, got ${actualSha1}`
+    );
+  }
+  core.info(`SHA1 verified: ${actualSha1}`);
+  return archivePath;
+}
+
+// 7-Zip is preinstalled and on the PATH on GitHub-hosted runners (eg via the 7zip.install choco package on Windows)
+export async function find7z(): Promise<string> {
+  for (const candidate of ['7z', '7zz', '7za']) {
+    const found = await io.which(candidate, false);
+    if (found) {
+      return found;
+    }
+  }
+  return '';
+}
+
+async function extractArchive(
+  archivePath: string,
+  destDir: string
+): Promise<string> {
+  // Note: tc.extract7z can't be used: it's Windows-only, and without an explicit 7z path
+  // it relies on a script and 7zdec.exe shipped inside @actions/tool-cache, which ncc does not bundle into dist/
+  const sevenZip = await find7z();
+  if (!sevenZip) {
+    throw new Error(
+      'Could not find a 7z executable (7z, 7zz or 7za) on the PATH, it is required to extract QtIFW'
+    );
+  }
+  core.info(`Using 7z at '${sevenZip}'`);
+  fs.mkdirSync(destDir, {recursive: true});
+  await exec.exec(sevenZip, ['x', '-y', `-o${destDir}`, archivePath], {
+    silent: !core.isDebug()
+  });
+  return destDir;
+}
+
+// The archive layout varies between versions: 4.11 has 'bin/' at the root,
+// older ones (eg 4.8) have 'Tools/QtInstallerFramework/4.8/bin/'.
+// Look for the 'bin' directory that contains binarycreator.
+export function findBinDir(rootDir: string, maxDepth = 4): string | null {
+  const exe = IS_WINDOWS ? 'binarycreator.exe' : 'binarycreator';
+  let dirs = [rootDir];
+  for (let depth = 0; depth <= maxDepth && dirs.length > 0; ++depth) {
+    const next: string[] = [];
+    for (const dir of dirs) {
+      if (path.basename(dir) === 'bin' && fs.existsSync(path.join(dir, exe))) {
+        return dir;
+      }
+      for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
+        if (entry.isDirectory()) {
+          next.push(path.join(dir, entry.name));
+        }
       }
     }
-  };
+    dirs = next;
+  }
+  return null;
+}
 
-  await exec.exec(
-    'bash',
-    ['-noprofile', '--norc', '-eo', 'pipefail', '-c', 'ls -la'],
-    options
+export async function installQtIFW(archive: IIfwArchive) {
+  core.info(`Download from "${archive.url}"`);
+
+  const workingDir = getWorkingQtIFWWorkingDirectory();
+  fs.mkdirSync(workingDir, {recursive: true});
+  const archivePath = await downloadArchive(
+    archive,
+    path.join(workingDir, path.basename(archive.url))
   );
 
-  // TODO: remove? Since 4.0.0, you can use the CLI feature rather than the
-  // install script
-  // const qsPath = path.join(workingDirectory, scriptName);
-  // fs.writeFileSync(qsPath, QT_IFW_INSTALL_SCRIPT_QS);
+  const installDir = path.join(workingDir, 'install');
+  core.info(`Extracting to ${installDir}`);
+  await extractArchive(archivePath, installDir);
 
-  let platformOpts: string = '';
-
-  if (IS_DARWIN) {
-    // This is very annoying... but we need to mount the DMG first...
-    // hdiutil attach -mountpoint ./qtifw_installer QtInstallerFramework-mac-x64.dmg
-    // sudo ./qtifw_installer/QtInstallerFramework-mac-x64.app/Contents/MacOS/QtInstallerFramework-mac-x64 --verbose --script ./ci/install_script_qtifw.qs
-
-    await exec.exec(
-      'bash',
-      [
-        '-noprofile',
-        '--norc',
-        '-eo',
-        'pipefail',
-        '-c',
-        `hdiutil attach -mountpoint ./qtifw_installer "${qtIFWPath}"`
-      ],
-      options
-    );
-    core.debug('ls ./qtifw_installer/');
-    await exec.exec('bash', ['-c', 'ls ./qtifw_installer/'], options);
-    core.debug(
-      `ls ./qtifw_installer/${exeName.replace(
-        '.dmg',
-        '.app'
-      )}/Contents/MacOS/${exeName.replace('.dmg', '')}/`
-    );
-    await exec.exec(
-      'bash',
-      [
-        '-c',
-        `ls ./qtifw_installer/${exeName.replace(
-          '.dmg',
-          '.app'
-        )}/Contents/MacOS/`
-      ],
-      options
-    );
-
-    qtIFWPath = path.join(
-      workingDirectory,
-      `qtifw_installer/${exeName.replace('.dmg', '.app')}/Contents/MacOS/`
-    );
-
-    exeName = `qtifw_installer/${exeName.replace(
-      '.dmg',
-      '.app'
-    )}/Contents/MacOS/${exeName.replace('.dmg', '')}`;
-    // Not supported on macOS: platformOpts = '--platform minimal';
-  } else if (IS_LINUX) {
-    // Chmod +x the .run file
-    core.info('Chmod +x');
-    fs.chmodSync(qtIFWPath, '0755');
-  }
-  core.debug('Will try to run the installer now');
-  const installDir = path.join(workingDirectory, 'install');
-
-  try {
-    core.debug(
-      `${qtIFWPath} --accept-licenses --default-answer --confirm-command --root ${installDir} install`
-    );
-    const return_code = await exec.exec(
-      'bash',
-      [
-        '-noprofile',
-        '--norc',
-        '-eo',
-        'pipefail',
-        '-c',
-        `./${exeName} --accept-licenses --default-answer --confirm-command --root $(pwd)/install install`
-      ],
-      options
-    );
-    if (return_code != 0) {
-      throw 'Something went wrong during the installation';
-    }
-  } catch (error: any) {
-    throw `Something went wrong during the installation: ${error.message}`;
-  }
-
-  if (IS_DARWIN) {
-    // Unmount
-    await exec.exec(
-      'bash',
-      [
-        '-noprofile',
-        '--norc',
-        '-eo',
-        'pipefail',
-        '-c',
-        'hdiutil detach ./qtifw_installer -force'
-      ],
-      options
+  const binDir = findBinDir(installDir);
+  if (binDir == null) {
+    throw new Error(
+      `Extraction failed: could not find 'bin/binarycreator' under '${installDir}'`
     );
   }
 
-  const binDir = path.join(installDir, 'bin');
   core.info(`Adding '${binDir}' to PATH`);
   core.setOutput('qtifw-bin-dir', binDir);
   core.addPath(binDir);

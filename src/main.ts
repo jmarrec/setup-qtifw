@@ -14,23 +14,19 @@ async function run(): Promise<void> {
 
     core.info(`QtIFW Version Selected: ${qtIfwVersion}`);
 
-    const installerExtension = findQtIFW.getInstallerExtension(PLATFORM);
-    core.debug(
-      `Will look for ${qtIfwVersion} with extension '${installerExtension}'`
-    );
-    const installerLink = await findQtIFW.getInstallerLinkForSpecificVersion(
+    const archive = await findQtIFW.getArchiveLinkForSpecificVersion(
       qtIfwVersion,
-      installerExtension,
+      PLATFORM,
       ARCH
     );
-
-    core.info(`QtIFW Link: ${installerLink}`);
+    core.info(`QtIFW Link: ${archive.url}`);
+    core.setOutput('qtifw-archive-url', archive.url);
 
     core.info('System deps');
     await installQtIFW.installRequiredSystemDeps();
 
     core.info('Launching install');
-    await installQtIFW.installQtIFW(installerLink);
+    await installQtIFW.installQtIFW(archive);
   } catch (err: any) {
     core.setFailed(err.message);
   }
