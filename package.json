@@ -39,7 +39,7 @@
   "devDependencies": {
     "@types/cheerio": "^0.22.31",
     "@types/jest": "^29.5.4",
-    "@types/node": "^20.5.7 ",
+    "@types/node": "^24.19.4",
     "@types/semver": "^7.5.0",
     "@types/uuid": "^9.0.2",
     "@typescript-eslint/parser": "^6.4.1",
