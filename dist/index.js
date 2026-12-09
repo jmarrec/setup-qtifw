@@ -32602,6 +32602,18 @@ module.exports = __WEBPACK_EXTERNAL_createRequire(import.meta.url)("util");
 /******/ /* webpack/runtime/asset-relocator-loader */
 /******/ if (typeof __nccwpck_require__ !== 'undefined') __nccwpck_require__.ab = decodeURIComponent(new URL('.', import.meta.url).pathname).slice(import.meta.url.match(/^file:\/\/\/\w:/) ? 1 : 0, -1) + "/";
 /******/ 
+/******/ /* webpack/runtime/compat get default export */
+/******/ (() => {
+/******/ 	// getDefaultExport function for compatibility with non-harmony modules
+/******/ 	__nccwpck_require__.n = (module) => {
+/******/ 		var getter = module && module.__esModule ?
+/******/ 			() => (module['default']) :
+/******/ 			() => (module);
+/******/ 		__nccwpck_require__.d(getter, { a: getter });
+/******/ 		return getter;
+/******/ 	};
+/******/ })();
+/******/ 
 /******/ /* webpack/runtime/create fake namespace object */
 /******/ (() => {
 /******/ 	var getProto = Object.getPrototypeOf ? (obj) => (Object.getPrototypeOf(obj)) : (obj) => (obj.__proto__);
@@ -32960,6 +32972,7 @@ function escapeProperty(s) {
 const external_crypto_namespaceObject = __WEBPACK_EXTERNAL_createRequire(import.meta.url)("crypto");
 ;// CONCATENATED MODULE: external "fs"
 const external_fs_namespaceObject = __WEBPACK_EXTERNAL_createRequire(import.meta.url)("fs");
+var external_fs_default = /*#__PURE__*/__nccwpck_require__.n(external_fs_namespaceObject);
 ;// CONCATENATED MODULE: ./node_modules/@actions/core/lib/file-command.js
 // For internal use, subject to change.
 // We use any as a valid input type
@@ -45322,7 +45335,7 @@ function isNode(obj) {
  */
 const load = getLoad(getParse(parseDocument), lib_esm);
 //# sourceMappingURL=slim.js.map
-;// CONCATENATED MODULE: ./lib/utils.js
+;// CONCATENATED MODULE: ./src/utils.ts
 const utils_IS_WINDOWS = process.platform === 'win32';
 const IS_DARWIN = process.platform === 'darwin';
 const IS_LINUX = process.platform === 'linux';
@@ -45336,7 +45349,7 @@ function errorMessage(error) {
     return error instanceof Error ? error.message : String(error);
 }
 
-;// CONCATENATED MODULE: ./lib/find-qtifw.js
+;// CONCATENATED MODULE: ./src/find-qtifw.ts
 
 
 
@@ -46286,7 +46299,7 @@ function _unique(values) {
     return Array.from(new Set(values));
 }
 //# sourceMappingURL=tool-cache.js.map
-;// CONCATENATED MODULE: ./lib/install-qtifw.js
+;// CONCATENATED MODULE: ./src/install-qtifw.ts
 
 
 
@@ -46313,14 +46326,14 @@ function getWorkingQtIFWWorkingDirectory() {
 async function sha1sum(filePath) {
     return new Promise((resolve, reject) => {
         const hash = external_crypto_namespaceObject.createHash('sha1');
-        external_fs_namespaceObject.createReadStream(filePath)
+        external_fs_default().createReadStream(filePath)
             .on('error', reject)
             .on('data', chunk => hash.update(chunk))
             .on('end', () => resolve(hash.digest('hex')));
     });
 }
 async function downloadArchive(archive, destPath) {
-    if (external_fs_namespaceObject.existsSync(destPath) && (await sha1sum(destPath)) === archive.sha1) {
+    if (external_fs_default().existsSync(destPath) && (await sha1sum(destPath)) === archive.sha1) {
         info(`Archive already exists at ${destPath}`);
         return destPath;
     }
@@ -46331,8 +46344,8 @@ async function downloadArchive(archive, destPath) {
     catch (error) {
         // download.qt.io redirects to a mirror, try once more in case we got a bad one
         warning(`Initial download failed '${archive.url}' with error: ${errorMessage(error)}. Retrying once.`);
-        if (external_fs_namespaceObject.existsSync(destPath)) {
-            external_fs_namespaceObject.unlinkSync(destPath);
+        if (external_fs_default().existsSync(destPath)) {
+            external_fs_default().unlinkSync(destPath);
         }
         archivePath = await downloadTool(archive.url, destPath);
     }
@@ -46362,7 +46375,7 @@ async function extractArchive(archivePath, destDir) {
         throw new Error('Could not find a 7z executable (7z, 7zz or 7za) on the PATH, it is required to extract QtIFW');
     }
     info(`Using 7z at '${sevenZip}'`);
-    external_fs_namespaceObject.mkdirSync(destDir, { recursive: true });
+    external_fs_default().mkdirSync(destDir, { recursive: true });
     await exec_exec(sevenZip, ['x', '-y', `-o${destDir}`, archivePath], {
         silent: !isDebug()
     });
@@ -46377,10 +46390,10 @@ function findBinDir(rootDir, maxDepth = 4) {
     for (let depth = 0; depth <= maxDepth && dirs.length > 0; ++depth) {
         const next = [];
         for (const dir of dirs) {
-            if (external_path_namespaceObject.basename(dir) === 'bin' && external_fs_namespaceObject.existsSync(external_path_namespaceObject.join(dir, exe))) {
+            if (external_path_namespaceObject.basename(dir) === 'bin' && external_fs_default().existsSync(external_path_namespaceObject.join(dir, exe))) {
                 return dir;
             }
-            for (const entry of external_fs_namespaceObject.readdirSync(dir, { withFileTypes: true })) {
+            for (const entry of external_fs_default().readdirSync(dir, { withFileTypes: true })) {
                 if (entry.isDirectory()) {
                     next.push(external_path_namespaceObject.join(dir, entry.name));
                 }
@@ -46393,7 +46406,7 @@ function findBinDir(rootDir, maxDepth = 4) {
 async function installQtIFW(archive) {
     info(`Download from "${archive.url}"`);
     const workingDir = getWorkingQtIFWWorkingDirectory();
-    external_fs_namespaceObject.mkdirSync(workingDir, { recursive: true });
+    external_fs_default().mkdirSync(workingDir, { recursive: true });
     const archivePath = await downloadArchive(archive, external_path_namespaceObject.join(workingDir, external_path_namespaceObject.basename(archive.url)));
     const installDir = external_path_namespaceObject.join(workingDir, 'install');
     info(`Extracting to ${installDir}`);
@@ -46431,7 +46444,7 @@ async function installRequiredSystemDeps() {
                 'libwebp-dev'
             ], { silent: true });
             if (ARCH == 'arm64') {
-                if (!external_fs_namespaceObject.existsSync('/lib/aarch64-linux-gnu/libwebp.so.6')) {
+                if (!external_fs_default().existsSync('/lib/aarch64-linux-gnu/libwebp.so.6')) {
                     info('Linux arm64: libwebp.so from installer is outdated, symlink: ln -sf libwebp.so.7 /lib/aarch64-linux-gnu/libwebp.so.6');
                     // fs.symlinkSync('libwebp.so.7', '/lib/aarch64-linux-gnu/libwebp.so.6')
                     await exec_exec('sudo', [
@@ -46441,7 +46454,7 @@ async function installRequiredSystemDeps() {
                         '/lib/aarch64-linux-gnu/libwebp.so.6'
                     ], { silent: true });
                 }
-                if (!external_fs_namespaceObject.existsSync('/lib/aarch64-linux-gnu/libtiff.so.5')) {
+                if (!external_fs_default().existsSync('/lib/aarch64-linux-gnu/libtiff.so.5')) {
                     info('Linux arm64: libtiff.so from installer is outdated, symlink: ln -sf libtiff.so.6 /lib/aarch64-linux-gnu/libtiff.so.5');
                     await exec_exec('sudo', [
                         'ln',
@@ -46455,7 +46468,7 @@ async function installRequiredSystemDeps() {
     }
 }
 
-;// CONCATENATED MODULE: ./lib/main.js
+;// CONCATENATED MODULE: ./src/main.ts
 
 
 

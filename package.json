@@ -7,14 +7,13 @@
     "node": ">=24"
   },
   "description": "Setup QtIFW action",
-  "main": "lib/main.js",
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc -p tsconfig.test.json",
     "lint": "eslint .",
     "format": "prettier --write **/*.ts",
     "format-check": "prettier --check **/*.ts",
-    "package": "ncc build --source-map --license licenses.txt",
+    "package": "ncc build src/main.ts --source-map --license licenses.txt",
     "test": "vitest run --coverage __tests__/main.test.ts",
     "test-integration": "vitest run __tests__/integration.test.ts",
     "test-all": "vitest run --coverage",
