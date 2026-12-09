@@ -45356,15 +45356,6 @@ function deleteFolderRecursive(directoryPath) {
 }
 
 ;// CONCATENATED MODULE: ./lib/find-qtifw.js
-var find_qtifw_awaiter = (undefined && undefined.__awaiter) || function (thisArg, _arguments, P, generator) {
-    function adopt(value) { return value instanceof P ? value : new P(function (resolve) { resolve(value); }); }
-    return new (P || (P = Promise))(function (resolve, reject) {
-        function fulfilled(value) { try { step(generator.next(value)); } catch (e) { reject(e); } }
-        function rejected(value) { try { step(generator["throw"](value)); } catch (e) { reject(e); } }
-        function step(result) { result.done ? resolve(result.value) : adopt(result.value).then(fulfilled, rejected); }
-        step((generator = generator.apply(thisArg, _arguments || [])).next());
-    });
-};
 
 
 
@@ -45388,32 +45379,30 @@ function getOnlineRepoOsFolder(platform, arch) {
 }
 // GET a URL as text. download.qt.io occasionally drops a request, so retry
 // network errors and 5xx/429 responses a few times. Other 4xx fail right away.
-function httpGet(url_1) {
-    return find_qtifw_awaiter(this, arguments, void 0, function* (url, maxAttempts = 3) {
-        let lastError = '';
-        for (let attempt = 1; attempt <= maxAttempts; ++attempt) {
-            let retryable = true;
-            try {
-                const response = yield fetch(url);
-                if (response.ok) {
-                    return yield response.text();
-                }
-                lastError = `HTTP ${response.status} ${response.statusText}`;
-                retryable = response.status >= 500 || response.status === 429;
+async function httpGet(url, maxAttempts = 3) {
+    let lastError = '';
+    for (let attempt = 1; attempt <= maxAttempts; ++attempt) {
+        let retryable = true;
+        try {
+            const response = await fetch(url);
+            if (response.ok) {
+                return await response.text();
             }
-            catch (error) {
-                // fetch throws 'fetch failed', with the actual reason (eg ECONNREFUSED) in its cause
-                const cause = error.cause;
-                lastError = errorMessage(cause !== null && cause !== void 0 ? cause : error);
-            }
-            if (!retryable || attempt === maxAttempts) {
-                break;
-            }
-            warning(`Request to '${url}' failed (${lastError}), retrying (${attempt}/${maxAttempts})`);
-            yield new Promise(resolve => setTimeout(resolve, 1000 * attempt));
+            lastError = `HTTP ${response.status} ${response.statusText}`;
+            retryable = response.status >= 500 || response.status === 429;
         }
-        throw `Failed request to '${url}': ${lastError}`;
-    });
+        catch (error) {
+            // fetch throws 'fetch failed', with the actual reason (eg ECONNREFUSED) in its cause
+            const cause = error.cause;
+            lastError = errorMessage(cause ?? error);
+        }
+        if (!retryable || attempt === maxAttempts) {
+            break;
+        }
+        warning(`Request to '${url}' failed (${lastError}), retrying (${attempt}/${maxAttempts})`);
+        await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
+    }
+    throw `Failed request to '${url}': ${lastError}`;
 }
 // Extract the 'tools_ifw_XYZ' folder names from an online repository directory listing
 function parseIfwFolders(html) {
@@ -45422,7 +45411,7 @@ function parseIfwFolders(html) {
     // Any link to a tools_ifw_XYZ/ folder (don't rely on the table structure: eg htmlparser2 adds no implicit <tbody>)
     $('a[href]').each((i, elem) => {
         const href = $(elem).attr('href');
-        const m = href === null || href === void 0 ? void 0 : href.match(/^(tools_ifw_\d+)\/$/);
+        const m = href?.match(/^(tools_ifw_\d+)\/$/);
         if (m) {
             folders.push(m[1]);
         }
@@ -45430,10 +45419,8 @@ function parseIfwFolders(html) {
     return folders;
 }
 // Returns the 'tools_ifw_XYZ' folder names available for this OS folder
-function listIfwFolders(osFolder) {
-    return find_qtifw_awaiter(this, void 0, void 0, function* () {
-        return parseIfwFolders(yield httpGet(`${ONLINE_REPO_URL}${osFolder}/ifw/`));
-    });
+async function listIfwFolders(osFolder) {
+    return parseIfwFolders(await httpGet(`${ONLINE_REPO_URL}${osFolder}/ifw/`));
 }
 // Parse the first <PackageUpdate> of an Updates.xml. Returns null if it can't
 function parseIfwPackage(xml, folder) {
@@ -45448,28 +45435,24 @@ function parseIfwPackage(xml, folder) {
     }
     return { folder, name, fullVersion, version, archive };
 }
-function getIfwPackage(osFolder, folder) {
-    return find_qtifw_awaiter(this, void 0, void 0, function* () {
-        const updatesUrl = `${ONLINE_REPO_URL}${osFolder}/ifw/${folder}/Updates.xml`;
-        const pkg = parseIfwPackage(yield httpGet(updatesUrl), folder);
-        if (pkg == null) {
-            throw `Could not parse package info from '${updatesUrl}'`;
-        }
-        return pkg;
-    });
+async function getIfwPackage(osFolder, folder) {
+    const updatesUrl = `${ONLINE_REPO_URL}${osFolder}/ifw/${folder}/Updates.xml`;
+    const pkg = parseIfwPackage(await httpGet(updatesUrl), folder);
+    if (pkg == null) {
+        throw `Could not parse package info from '${updatesUrl}'`;
+    }
+    return pkg;
 }
-function requestQtIndex(requestedVersion_1) {
-    return find_qtifw_awaiter(this, arguments, void 0, function* (requestedVersion, platform = PLATFORM, arch = ARCH) {
-        const osFolder = getOnlineRepoOsFolder(platform, arch);
-        const folders = yield listIfwFolders(osFolder);
-        const packages = yield Promise.all(folders.map((folder) => find_qtifw_awaiter(this, void 0, void 0, function* () { return getIfwPackage(osFolder, folder); })));
-        const versions = packages.map(p => p.version);
-        const maxVersion = node_modules_semver.maxSatisfying(versions, requestedVersion);
-        if (maxVersion == null) {
-            throw new Error(`Invalid version given: available versions for '${osFolder}' are: ${versions}`);
-        }
-        return maxVersion.version;
-    });
+async function requestQtIndex(requestedVersion, platform = PLATFORM, arch = ARCH) {
+    const osFolder = getOnlineRepoOsFolder(platform, arch);
+    const folders = await listIfwFolders(osFolder);
+    const packages = await Promise.all(folders.map(async (folder) => getIfwPackage(osFolder, folder)));
+    const versions = packages.map(p => p.version);
+    const maxVersion = node_modules_semver.maxSatisfying(versions, requestedVersion);
+    if (maxVersion == null) {
+        throw new Error(`Invalid version given: available versions for '${osFolder}' are: ${versions}`);
+    }
+    return maxVersion.version;
 }
 // The folder for a given version is tools_ifw_<MAJOR><MINOR>, eg 4.11.1 => tools_ifw_411
 function getIfwFolderForVersion(version) {
@@ -45479,28 +45462,26 @@ function getIfwFolderForVersion(version) {
     }
     return `tools_ifw_${v.major}${v.minor}`;
 }
-function getArchiveLinkForSpecificVersion(requestedVersion_1) {
-    return find_qtifw_awaiter(this, arguments, void 0, function* (requestedVersion, platform = PLATFORM, arch = ARCH) {
-        const osFolder = getOnlineRepoOsFolder(platform, arch);
-        const folder = getIfwFolderForVersion(requestedVersion);
-        const availableFolders = yield listIfwFolders(osFolder);
-        if (!availableFolders.includes(folder)) {
-            throw `QtIFW ${requestedVersion} is not available for '${osFolder}' (available: ${availableFolders})`;
-        }
-        const pkg = yield getIfwPackage(osFolder, folder);
-        if (pkg.version.version !== requestedVersion) {
-            throw `Requested version '${requestedVersion}' but '${osFolder}/ifw/${folder}' contains '${pkg.version.version}'`;
-        }
-        // eg: .../linux_x64/ifw/tools_ifw_411/qt.tools.ifw.411/4.11.1-0-202612021339ifw-linux-x64.7z
-        const archiveUrl = `${ONLINE_REPO_URL}${osFolder}/ifw/${folder}/${pkg.name}/${pkg.fullVersion}${pkg.archive}`;
-        info(`Archive link: ${archiveUrl}`);
-        // Note: the <SHA1> in Updates.xml is the one of the meta.7z, not the archive
-        const sha1 = (yield httpGet(`${archiveUrl}.sha1`)).trim().split(/\s+/)[0];
-        if (!/^[0-9a-f]{40}$/.test(sha1)) {
-            throw `Invalid SHA1 '${sha1}' from '${archiveUrl}.sha1'`;
-        }
-        return { version: pkg.version.version, url: archiveUrl, sha1 };
-    });
+async function getArchiveLinkForSpecificVersion(requestedVersion, platform = PLATFORM, arch = ARCH) {
+    const osFolder = getOnlineRepoOsFolder(platform, arch);
+    const folder = getIfwFolderForVersion(requestedVersion);
+    const availableFolders = await listIfwFolders(osFolder);
+    if (!availableFolders.includes(folder)) {
+        throw `QtIFW ${requestedVersion} is not available for '${osFolder}' (available: ${availableFolders})`;
+    }
+    const pkg = await getIfwPackage(osFolder, folder);
+    if (pkg.version.version !== requestedVersion) {
+        throw `Requested version '${requestedVersion}' but '${osFolder}/ifw/${folder}' contains '${pkg.version.version}'`;
+    }
+    // eg: .../linux_x64/ifw/tools_ifw_411/qt.tools.ifw.411/4.11.1-0-202612021339ifw-linux-x64.7z
+    const archiveUrl = `${ONLINE_REPO_URL}${osFolder}/ifw/${folder}/${pkg.name}/${pkg.fullVersion}${pkg.archive}`;
+    info(`Archive link: ${archiveUrl}`);
+    // Note: the <SHA1> in Updates.xml is the one of the meta.7z, not the archive
+    const sha1 = (await httpGet(`${archiveUrl}.sha1`)).trim().split(/\s+/)[0];
+    if (!/^[0-9a-f]{40}$/.test(sha1)) {
+        throw `Invalid SHA1 '${sha1}' from '${archiveUrl}.sha1'`;
+    }
+    return { version: pkg.version.version, url: archiveUrl, sha1 };
 }
 
 ;// CONCATENATED MODULE: ./node_modules/@actions/tool-cache/lib/manifest.js
@@ -46302,15 +46283,6 @@ function _unique(values) {
 }
 //# sourceMappingURL=tool-cache.js.map
 ;// CONCATENATED MODULE: ./lib/install-qtifw.js
-var install_qtifw_awaiter = (undefined && undefined.__awaiter) || function (thisArg, _arguments, P, generator) {
-    function adopt(value) { return value instanceof P ? value : new P(function (resolve) { resolve(value); }); }
-    return new (P || (P = Promise))(function (resolve, reject) {
-        function fulfilled(value) { try { step(generator.next(value)); } catch (e) { reject(e); } }
-        function rejected(value) { try { step(generator["throw"](value)); } catch (e) { reject(e); } }
-        function step(result) { result.done ? resolve(result.value) : adopt(result.value).then(fulfilled, rejected); }
-        step((generator = generator.apply(thisArg, _arguments || [])).next());
-    });
-};
 
 
 
@@ -46334,71 +46306,63 @@ function getWorkingQtIFWWorkingDirectory() {
     core_debug(`Working Directory: ${qtIFWPathDestDir}`);
     return qtIFWPathDestDir;
 }
-function sha1sum(filePath) {
-    return install_qtifw_awaiter(this, void 0, void 0, function* () {
-        return new Promise((resolve, reject) => {
-            const hash = external_crypto_namespaceObject.createHash('sha1');
-            external_fs_namespaceObject.createReadStream(filePath)
-                .on('error', reject)
-                .on('data', chunk => hash.update(chunk))
-                .on('end', () => resolve(hash.digest('hex')));
-        });
+async function sha1sum(filePath) {
+    return new Promise((resolve, reject) => {
+        const hash = external_crypto_namespaceObject.createHash('sha1');
+        external_fs_namespaceObject.createReadStream(filePath)
+            .on('error', reject)
+            .on('data', chunk => hash.update(chunk))
+            .on('end', () => resolve(hash.digest('hex')));
     });
 }
-function downloadArchive(archive, destPath) {
-    return install_qtifw_awaiter(this, void 0, void 0, function* () {
-        if (external_fs_namespaceObject.existsSync(destPath) && (yield sha1sum(destPath)) === archive.sha1) {
-            info(`Archive already exists at ${destPath}`);
-            return destPath;
+async function downloadArchive(archive, destPath) {
+    if (external_fs_namespaceObject.existsSync(destPath) && (await sha1sum(destPath)) === archive.sha1) {
+        info(`Archive already exists at ${destPath}`);
+        return destPath;
+    }
+    let archivePath;
+    try {
+        archivePath = await downloadTool(archive.url, destPath);
+    }
+    catch (error) {
+        // download.qt.io redirects to a mirror, try once more in case we got a bad one
+        warning(`Initial download failed '${archive.url}' with error: ${errorMessage(error)}. Retrying once.`);
+        if (external_fs_namespaceObject.existsSync(destPath)) {
+            external_fs_namespaceObject.unlinkSync(destPath);
         }
-        let archivePath;
-        try {
-            archivePath = yield downloadTool(archive.url, destPath);
-        }
-        catch (error) {
-            // download.qt.io redirects to a mirror, try once more in case we got a bad one
-            warning(`Initial download failed '${archive.url}' with error: ${errorMessage(error)}. Retrying once.`);
-            if (external_fs_namespaceObject.existsSync(destPath)) {
-                external_fs_namespaceObject.unlinkSync(destPath);
-            }
-            archivePath = yield downloadTool(archive.url, destPath);
-        }
-        info(`Downloaded archive at "${archivePath}"`);
-        const actualSha1 = yield sha1sum(archivePath);
-        if (actualSha1 !== archive.sha1) {
-            throw new Error(`SHA1 mismatch for '${archivePath}': expected ${archive.sha1}, got ${actualSha1}`);
-        }
-        info(`SHA1 verified: ${actualSha1}`);
-        return archivePath;
-    });
+        archivePath = await downloadTool(archive.url, destPath);
+    }
+    info(`Downloaded archive at "${archivePath}"`);
+    const actualSha1 = await sha1sum(archivePath);
+    if (actualSha1 !== archive.sha1) {
+        throw new Error(`SHA1 mismatch for '${archivePath}': expected ${archive.sha1}, got ${actualSha1}`);
+    }
+    info(`SHA1 verified: ${actualSha1}`);
+    return archivePath;
 }
 // 7-Zip is preinstalled and on the PATH on GitHub-hosted runners (eg via the 7zip.install choco package on Windows)
-function find7z() {
-    return install_qtifw_awaiter(this, void 0, void 0, function* () {
-        for (const candidate of ['7z', '7zz', '7za']) {
-            const found = yield which(candidate, false);
-            if (found) {
-                return found;
-            }
+async function find7z() {
+    for (const candidate of ['7z', '7zz', '7za']) {
+        const found = await which(candidate, false);
+        if (found) {
+            return found;
         }
-        return '';
-    });
+    }
+    return '';
 }
-function extractArchive(archivePath, destDir) {
-    return install_qtifw_awaiter(this, void 0, void 0, function* () {
-        // Note: tc.extract7z can't be used: it's Windows-only, and without an explicit 7z path
-        // it relies on a script and 7zdec.exe shipped inside @actions/tool-cache, which ncc does not bundle into dist/
-        const sevenZip = yield find7z();
-        if (!sevenZip) {
-            throw new Error('Could not find a 7z executable (7z, 7zz or 7za) on the PATH, it is required to extract QtIFW');
-        }
-        info(`Using 7z at '${sevenZip}'`);
-        external_fs_namespaceObject.mkdirSync(destDir, { recursive: true });
-        yield exec_exec(sevenZip, ['x', '-y', `-o${destDir}`, archivePath], {
-            silent: !isDebug()
-        });
-        return destDir;
+async function extractArchive(archivePath, destDir) {
+    // Note: tc.extract7z can't be used: it's Windows-only, and without an explicit 7z path
+    // it relies on a script and 7zdec.exe shipped inside @actions/tool-cache, which ncc does not bundle into dist/
+    const sevenZip = await find7z();
+    if (!sevenZip) {
+        throw new Error('Could not find a 7z executable (7z, 7zz or 7za) on the PATH, it is required to extract QtIFW');
+    }
+    info(`Using 7z at '${sevenZip}'`);
+    external_fs_namespaceObject.mkdirSync(destDir, { recursive: true });
+    await exec_exec(sevenZip, ['x', '-y', `-o${destDir}`, archivePath], {
+        silent: !isDebug()
     });
+    return destDir;
 }
 // The archive layout varies between versions: 4.11 has 'bin/' at the root,
 // older ones (eg 4.8) have 'Tools/QtInstallerFramework/4.8/bin/'.
@@ -46422,111 +46386,96 @@ function findBinDir(rootDir, maxDepth = 4) {
     }
     return null;
 }
-function installQtIFW(archive) {
-    return install_qtifw_awaiter(this, void 0, void 0, function* () {
-        info(`Download from "${archive.url}"`);
-        const workingDir = getWorkingQtIFWWorkingDirectory();
-        external_fs_namespaceObject.mkdirSync(workingDir, { recursive: true });
-        const archivePath = yield downloadArchive(archive, external_path_namespaceObject.join(workingDir, external_path_namespaceObject.basename(archive.url)));
-        const installDir = external_path_namespaceObject.join(workingDir, 'install');
-        info(`Extracting to ${installDir}`);
-        yield extractArchive(archivePath, installDir);
-        const binDir = findBinDir(installDir);
-        if (binDir == null) {
-            throw new Error(`Extraction failed: could not find 'bin/binarycreator' under '${installDir}'`);
-        }
-        info(`Adding '${binDir}' to PATH`);
-        setOutput('qtifw-bin-dir', binDir);
-        addPath(binDir);
-    });
+async function installQtIFW(archive) {
+    info(`Download from "${archive.url}"`);
+    const workingDir = getWorkingQtIFWWorkingDirectory();
+    external_fs_namespaceObject.mkdirSync(workingDir, { recursive: true });
+    const archivePath = await downloadArchive(archive, external_path_namespaceObject.join(workingDir, external_path_namespaceObject.basename(archive.url)));
+    const installDir = external_path_namespaceObject.join(workingDir, 'install');
+    info(`Extracting to ${installDir}`);
+    await extractArchive(archivePath, installDir);
+    const binDir = findBinDir(installDir);
+    if (binDir == null) {
+        throw new Error(`Extraction failed: could not find 'bin/binarycreator' under '${installDir}'`);
+    }
+    info(`Adding '${binDir}' to PATH`);
+    setOutput('qtifw-bin-dir', binDir);
+    addPath(binDir);
 }
-function installRequiredSystemDeps() {
-    return install_qtifw_awaiter(this, void 0, void 0, function* () {
-        if (process.env['GITHUB_ACTIONS']) {
-            if (IS_LINUX) {
-                info('Running apt-get update');
-                yield exec_exec('sudo', ['apt-get', 'update'], { silent: true });
-                info('Installing required system libraries: libxkbcommon-x11-0 xorg-dev libgl1-mesa-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev libxcb-render-util0-dev libxcb-xinerama0-dev libxcb-randr0-dev libxcb-shape0 libxcb-cursor0 libdbus-1-3 libwebp-dev');
-                yield exec_exec('sudo', [
-                    'apt-get',
-                    '-y',
-                    'install',
-                    'libxkbcommon-x11-0',
-                    'xorg-dev',
-                    'libgl1-mesa-dev',
-                    'libxcb-icccm4-dev',
-                    'libxcb-image0-dev',
-                    'libxcb-keysyms1-dev',
-                    'libxcb-render-util0-dev',
-                    'libxcb-xinerama0-dev',
-                    'libxcb-randr0-dev',
-                    'libxcb-shape0',
-                    'libxcb-cursor0',
-                    'libdbus-1-3',
-                    'libwebp-dev'
-                ], { silent: true });
-                if (ARCH == 'arm64') {
-                    if (!external_fs_namespaceObject.existsSync('/lib/aarch64-linux-gnu/libwebp.so.6')) {
-                        info('Linux arm64: libwebp.so from installer is outdated, symlink: ln -sf libwebp.so.7 /lib/aarch64-linux-gnu/libwebp.so.6');
-                        // fs.symlinkSync('libwebp.so.7', '/lib/aarch64-linux-gnu/libwebp.so.6')
-                        yield exec_exec('sudo', [
-                            'ln',
-                            '-sf',
-                            'libwebp.so.7',
-                            '/lib/aarch64-linux-gnu/libwebp.so.6'
-                        ], { silent: true });
-                    }
-                    if (!external_fs_namespaceObject.existsSync('/lib/aarch64-linux-gnu/libtiff.so.5')) {
-                        info('Linux arm64: libtiff.so from installer is outdated, symlink: ln -sf libtiff.so.6 /lib/aarch64-linux-gnu/libtiff.so.5');
-                        yield exec_exec('sudo', [
-                            'ln',
-                            '-sf',
-                            'libtiff.so.6',
-                            '/lib/aarch64-linux-gnu/libtiff.so.5'
-                        ], { silent: true });
-                    }
+async function installRequiredSystemDeps() {
+    if (process.env['GITHUB_ACTIONS']) {
+        if (IS_LINUX) {
+            info('Running apt-get update');
+            await exec_exec('sudo', ['apt-get', 'update'], { silent: true });
+            info('Installing required system libraries: libxkbcommon-x11-0 xorg-dev libgl1-mesa-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev libxcb-render-util0-dev libxcb-xinerama0-dev libxcb-randr0-dev libxcb-shape0 libxcb-cursor0 libdbus-1-3 libwebp-dev');
+            await exec_exec('sudo', [
+                'apt-get',
+                '-y',
+                'install',
+                'libxkbcommon-x11-0',
+                'xorg-dev',
+                'libgl1-mesa-dev',
+                'libxcb-icccm4-dev',
+                'libxcb-image0-dev',
+                'libxcb-keysyms1-dev',
+                'libxcb-render-util0-dev',
+                'libxcb-xinerama0-dev',
+                'libxcb-randr0-dev',
+                'libxcb-shape0',
+                'libxcb-cursor0',
+                'libdbus-1-3',
+                'libwebp-dev'
+            ], { silent: true });
+            if (ARCH == 'arm64') {
+                if (!external_fs_namespaceObject.existsSync('/lib/aarch64-linux-gnu/libwebp.so.6')) {
+                    info('Linux arm64: libwebp.so from installer is outdated, symlink: ln -sf libwebp.so.7 /lib/aarch64-linux-gnu/libwebp.so.6');
+                    // fs.symlinkSync('libwebp.so.7', '/lib/aarch64-linux-gnu/libwebp.so.6')
+                    await exec_exec('sudo', [
+                        'ln',
+                        '-sf',
+                        'libwebp.so.7',
+                        '/lib/aarch64-linux-gnu/libwebp.so.6'
+                    ], { silent: true });
+                }
+                if (!external_fs_namespaceObject.existsSync('/lib/aarch64-linux-gnu/libtiff.so.5')) {
+                    info('Linux arm64: libtiff.so from installer is outdated, symlink: ln -sf libtiff.so.6 /lib/aarch64-linux-gnu/libtiff.so.5');
+                    await exec_exec('sudo', [
+                        'ln',
+                        '-sf',
+                        'libtiff.so.6',
+                        '/lib/aarch64-linux-gnu/libtiff.so.5'
+                    ], { silent: true });
                 }
             }
         }
-    });
+    }
 }
 
 ;// CONCATENATED MODULE: ./lib/main.js
-var main_awaiter = (undefined && undefined.__awaiter) || function (thisArg, _arguments, P, generator) {
-    function adopt(value) { return value instanceof P ? value : new P(function (resolve) { resolve(value); }); }
-    return new (P || (P = Promise))(function (resolve, reject) {
-        function fulfilled(value) { try { step(generator.next(value)); } catch (e) { reject(e); } }
-        function rejected(value) { try { step(generator["throw"](value)); } catch (e) { reject(e); } }
-        function step(result) { result.done ? resolve(result.value) : adopt(result.value).then(fulfilled, rejected); }
-        step((generator = generator.apply(thisArg, _arguments || [])).next());
-    });
-};
 
 
 
 
-function run() {
-    return main_awaiter(this, void 0, void 0, function* () {
-        try {
-            const version = getInput('qtifw-version');
-            info(`Requested qtifw-version '${version}'`); // note: core.debug is only output if you set the secret `ACTIONS_RUNNER_DEBUG` to true
-            core_debug(new Date().toTimeString());
-            const qtIfwVersion = yield requestQtIndex(version);
-            setOutput('qtifw-version', qtIfwVersion);
-            info(`QtIFW Version Selected: ${qtIfwVersion}`);
-            const archive = yield getArchiveLinkForSpecificVersion(qtIfwVersion, PLATFORM, ARCH);
-            info(`QtIFW Link: ${archive.url}`);
-            setOutput('qtifw-archive-url', archive.url);
-            info('System deps');
-            yield installRequiredSystemDeps();
-            info('Launching install');
-            yield installQtIFW(archive);
-        }
-        catch (err) {
-            // Most of our errors are thrown as strings, which have no .message
-            setFailed(errorMessage(err));
-        }
-    });
+async function run() {
+    try {
+        const version = getInput('qtifw-version');
+        info(`Requested qtifw-version '${version}'`); // note: core.debug is only output if you set the secret `ACTIONS_RUNNER_DEBUG` to true
+        core_debug(new Date().toTimeString());
+        const qtIfwVersion = await requestQtIndex(version);
+        setOutput('qtifw-version', qtIfwVersion);
+        info(`QtIFW Version Selected: ${qtIfwVersion}`);
+        const archive = await getArchiveLinkForSpecificVersion(qtIfwVersion, PLATFORM, ARCH);
+        info(`QtIFW Link: ${archive.url}`);
+        setOutput('qtifw-archive-url', archive.url);
+        info('System deps');
+        await installRequiredSystemDeps();
+        info('Launching install');
+        await installQtIFW(archive);
+    }
+    catch (err) {
+        // Most of our errors are thrown as strings, which have no .message
+        setFailed(errorMessage(err));
+    }
 }
 run();
 
