@@ -32,23 +32,16 @@ test('installQtIFW downloads, verifies and extracts the archive', async () => {
   const workingDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'qtifw-'));
   process.env['QT_IFW_WORKING_DIR'] = workingDirectory;
   try {
-    const archive = await findQtIFW.getArchiveLinkForSpecificVersion('4.8.1');
+    // Latest tools_ifw_411 folder: resolve '4.11' so a future 4.11.x patch still works
+    const version = await findQtIFW.requestQtIndex('4.11');
+    const archive = await findQtIFW.getArchiveLinkForSpecificVersion(version);
     await installQtIFW.installQtIFW(archive);
 
-    // 4.8 layout is install/Tools/QtInstallerFramework/4.8/bin
+    // 4.11 layout has bin/ at the root of the archive
     const binDir = installQtIFW.findBinDir(
       path.join(workingDirectory, 'install')
     ) as string;
-    expect(binDir).toEqual(
-      path.join(
-        workingDirectory,
-        'install',
-        'Tools',
-        'QtInstallerFramework',
-        '4.8',
-        'bin'
-      )
-    );
+    expect(binDir).toEqual(path.join(workingDirectory, 'install', 'bin'));
     const exe = process.platform === 'win32' ? '.exe' : '';
     for (const tool of ['binarycreator', 'installerbase', 'repogen']) {
       expect(fs.existsSync(path.join(binDir, `${tool}${exe}`))).toBe(true);
