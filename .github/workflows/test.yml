@@ -24,8 +24,55 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./
+        id: qtifw
         with:
           qtifw-version: ${{ matrix.qtifw-version }}
+
+      - name: Check the resolved version and the archive URL
+        shell: bash
+        env:
+          REQUESTED: ${{ matrix.qtifw-version }}
+          VERSION: ${{ steps.qtifw.outputs.qtifw-version }}
+          URL: ${{ steps.qtifw.outputs.qtifw-archive-url }}
+        run: |
+          set -euo pipefail
+          echo "requested=$REQUESTED version=$VERSION url=$URL runner=$RUNNER_OS-$RUNNER_ARCH"
+
+          case "$REQUESTED" in
+            4.x)   [[ "$VERSION" == 4.* ]] ;;
+            *.*.*) [[ "$VERSION" == "$REQUESTED" ]] ;;
+            *)     [[ "$VERSION" == "$REQUESTED".* ]] ;;
+          esac || { echo "::error::Requested $REQUESTED but got $VERSION"; exit 1; }
+
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64)     os_folder=linux_x64;     archive_re='ifw-linux-x64\.7z' ;;
+            Linux-ARM64)   os_folder=linux_arm64;   archive_re='ifw-linux-arm64\.7z' ;;
+            Windows-X64)   os_folder=windows_x86;   archive_re='ifw-win-x64\.7z' ;;
+            Windows-ARM64) os_folder=windows_arm64; archive_re='ifw-win-arm64\.7z' ;;
+            macOS-*)       os_folder=mac_x64;       archive_re='ifw-mac-(x64|universal)\.7z' ;;
+            *) echo "::error::Unexpected runner $RUNNER_OS-$RUNNER_ARCH"; exit 1 ;;
+          esac
+          IFS=. read -r major minor _ <<< "$VERSION"
+          expected_re="/online/qtsdkrepository/${os_folder}/ifw/tools_ifw_${major}${minor}/qt\.tools\.ifw\.${major}${minor}/${VERSION//./\\.}-.*${archive_re}\$"
+          [[ "$URL" =~ $expected_re ]] || { echo "::error::Archive URL '$URL' does not match '$expected_re'"; exit 1; }
+
+      - name: Check the architecture of the installed binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin_dir=$(dirname "$(which binarycreator)")
+          for exe in "$bin_dir/binarycreator" "$bin_dir/binarycreator.exe"; do
+            [[ -f "$exe" ]] && break
+          done
+          info=$(file -L "$exe")
+          echo "$info"
+
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64|Windows-X64)     grep -qi 'x86-64' <<< "$info" ;;
+            Linux-ARM64|Windows-ARM64) grep -qiE 'aarch64|arm64' <<< "$info" ;;
+            # Only x86_64 binaries exist for macOS (even 4.11's 'ifw-mac-universal.7z'), they run via Rosetta on Apple Silicon
+            macOS-*)                   grep -q 'x86_64' <<< "$info" ;;
+          esac || { echo "::error::Unexpected architecture for $RUNNER_OS-$RUNNER_ARCH: $info"; exit 1; }
 
       - name: Test that the binaries are correctly added to path
         shell: bash
