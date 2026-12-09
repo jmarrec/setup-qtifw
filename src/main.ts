@@ -1,7 +1,7 @@
 import * as core from '@actions/core';
-import * as findQtIFW from './find-qtifw';
-import * as installQtIFW from './install-qtifw';
-import {ARCH, PLATFORM} from './utils';
+import * as findQtIFW from './find-qtifw.js';
+import * as installQtIFW from './install-qtifw.js';
+import {ARCH, PLATFORM} from './utils.js';
 
 async function run(): Promise<void> {
   try {

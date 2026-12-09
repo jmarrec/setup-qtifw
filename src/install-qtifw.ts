@@ -5,9 +5,9 @@ import * as core from '@actions/core';
 import * as tc from '@actions/tool-cache';
 import * as exec from '@actions/exec';
 import * as io from '@actions/io';
-import {IIfwArchive} from './find-qtifw';
+import {IIfwArchive} from './find-qtifw.js';
 
-import {IS_WINDOWS, IS_LINUX, ARCH} from './utils';
+import {IS_WINDOWS, IS_LINUX, ARCH} from './utils.js';
 
 export function getWorkingQtIFWWorkingDirectory() {
   let qtIFWPathDestDir: string;

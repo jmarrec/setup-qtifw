@@ -8,7 +8,7 @@ import {
   PLATFORM_WINDOWS,
   PLATFORM_DARWIN,
   PLATFORM_LINUX
-} from './utils';
+} from './utils.js';
 
 // The prebuilt QtIFW binaries live in the online repository used by the Qt
 // Online Installer: <ROOT>/<os>/ifw/tools_ifw_<MAJMIN>/Updates.xml

@@ -2,6 +2,7 @@
   "name": "setup-qtifw",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "description": "Setup QtIFW action",
   "main": "lib/main.js",
   "scripts": {

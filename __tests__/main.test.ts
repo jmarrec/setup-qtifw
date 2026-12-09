@@ -1,12 +1,15 @@
 import {expect, it, test} from 'vitest';
-import * as findQtIFW from '../src/find-qtifw';
-import * as installQtIFW from '../src/install-qtifw';
+import * as findQtIFW from '../src/find-qtifw.js';
+import * as installQtIFW from '../src/install-qtifw.js';
 
 import * as path from 'path';
+import {fileURLToPath} from 'url';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as net from 'net';
 import * as semver from 'semver';
+
+const DIRNAME = path.dirname(fileURLToPath(import.meta.url));
 
 test('getOnlineRepoOsFolder', () => {
   expect(findQtIFW.getOnlineRepoOsFolder('linux', 'x64')).toEqual('linux_x64');
@@ -24,7 +27,7 @@ test('getOnlineRepoOsFolder', () => {
   expect(() => findQtIFW.getOnlineRepoOsFolder('aix', 'x64')).toThrow();
 });
 
-const FIXTURES = path.join(__dirname, 'fixtures');
+const FIXTURES = path.join(DIRNAME, 'fixtures');
 
 test('parseIfwFolders (offline)', () => {
   // Real listing of linux_x64/ifw/ as of 2026-12

@@ -1,13 +1,16 @@
 import {expect, test} from 'vitest';
-import * as installQtIFW from '../src/install-qtifw';
-import * as findQtIFW from '../src/find-qtifw';
-import {deleteFolderRecursive} from '../src/utils';
+import * as installQtIFW from '../src/install-qtifw.js';
+import * as findQtIFW from '../src/find-qtifw.js';
+import {deleteFolderRecursive} from '../src/utils.js';
 
 import * as process from 'process';
 import * as cp from 'child_process';
 import * as path from 'path';
+import {fileURLToPath} from 'url';
 import * as fs from 'fs';
 import * as os from 'os';
+
+const DIRNAME = path.dirname(fileURLToPath(import.meta.url));
 
 // shows how the runner will run a javascript action with env / stdout protocol
 test('integration test', async () => {
@@ -22,7 +25,7 @@ test('integration test', async () => {
 
   process.env['INPUT_QTIFW-VERSION'] = '4.x';
   const np = process.execPath;
-  const ip = path.join(__dirname, '..', 'lib', 'main.js');
+  const ip = path.join(DIRNAME, '..', 'lib', 'main.js');
   const options: cp.ExecFileSyncOptions = {
     env: process.env
   };
