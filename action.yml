@@ -11,6 +11,8 @@ outputs:
     description: "The installed QtIFW version. Useful when given a version range as input."
   qtifw-bin-dir:
     description: "The bin directory (which is already added to your PATH) for debugging purposes."
+  qtifw-archive-url:
+    description: "The URL of the QtIFW archive that was downloaded, for debugging purposes."
 runs:
   using: 'node24'
   main: 'dist/index.js'

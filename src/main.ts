@@ -20,6 +20,7 @@ async function run(): Promise<void> {
       ARCH
     );
     core.info(`QtIFW Link: ${archive.url}`);
+    core.setOutput('qtifw-archive-url', archive.url);
 
     core.info('System deps');
     await installQtIFW.installRequiredSystemDeps();

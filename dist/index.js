@@ -449,6 +449,7 @@ function run() {
             core.info(`QtIFW Version Selected: ${qtIfwVersion}`);
             const archive = yield findQtIFW.getArchiveLinkForSpecificVersion(qtIfwVersion, utils_1.PLATFORM, utils_1.ARCH);
             core.info(`QtIFW Link: ${archive.url}`);
+            core.setOutput('qtifw-archive-url', archive.url);
             core.info('System deps');
             yield installQtIFW.installRequiredSystemDeps();
             core.info('Launching install');
