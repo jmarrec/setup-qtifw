@@ -5,7 +5,6 @@ import * as core from '@actions/core';
 import * as tc from '@actions/tool-cache';
 import * as exec from '@actions/exec';
 import * as io from '@actions/io';
-import {v4 as uuidV4} from 'uuid';
 import {IIfwArchive} from './find-qtifw';
 
 import {IS_WINDOWS, IS_LINUX, ARCH} from './utils';
@@ -17,7 +16,10 @@ export function getWorkingQtIFWWorkingDirectory() {
   } else {
     qtIFWPathDestDir = path.join(process.cwd(), '.tmp/');
     if (process.env['RUNNER_TEMP']) {
-      qtIFWPathDestDir = path.join(process.env['RUNNER_TEMP'], uuidV4());
+      qtIFWPathDestDir = path.join(
+        process.env['RUNNER_TEMP'],
+        crypto.randomUUID()
+      );
     }
   }
 
