@@ -14,15 +14,12 @@ async function run(): Promise<void> {
 
     core.info(`QtIFW Version Selected: ${qtIfwVersion}`);
 
-    const installerExtension = findQtIFW.getInstallerExtension(PLATFORM);
-    core.debug(
-      `Will look for ${qtIfwVersion} with extension '${installerExtension}'`
-    );
-    const installerLink = await findQtIFW.getInstallerLinkForSpecificVersion(
+    const archive = await findQtIFW.getArchiveLinkForSpecificVersion(
       qtIfwVersion,
-      installerExtension,
+      PLATFORM,
       ARCH
     );
+    const installerLink = archive.url;
 
     core.info(`QtIFW Link: ${installerLink}`);
 
