@@ -35,11 +35,11 @@
     "@actions/io": "^3.0.2",
     "@actions/tool-cache": "^4.0.0",
     "cheerio": "^1.2.0",
-    "semver": "^7.5.4"
+    "semver": "^7.8.6"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",
-    "@types/semver": "^7.5.0",
+    "@types/semver": "^7.8.0",
     "@typescript-eslint/parser": "^6.4.1",
     "@vercel/ncc": "^0.36.1",
     "@vitest/coverage-v8": "^5.1.2",
