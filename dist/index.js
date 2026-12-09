@@ -205,7 +205,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.installRequiredSystemDeps = exports.installQtIFW = exports.findBinDir = exports.sha1sum = exports.getWorkingQtIFWWorkingDirectory = void 0;
+exports.installRequiredSystemDeps = exports.installQtIFW = exports.findBinDir = exports.find7z = exports.sha1sum = exports.getWorkingQtIFWWorkingDirectory = void 0;
 const fs_1 = __importDefault(__nccwpck_require__(7147));
 const path = __importStar(__nccwpck_require__(1017));
 const crypto = __importStar(__nccwpck_require__(6113));
@@ -270,23 +270,28 @@ function downloadArchive(archive, destPath) {
         return archivePath;
     });
 }
-function extractArchive(archivePath, destDir) {
+// 7-Zip is preinstalled and on the PATH on GitHub-hosted runners (eg via the 7zip.install choco package on Windows)
+function find7z() {
     return __awaiter(this, void 0, void 0, function* () {
-        if (utils_1.IS_WINDOWS) {
-            // Uses the 7zdec.exe bundled with @actions/tool-cache
-            return tc.extract7z(archivePath, destDir);
-        }
-        // tc.extract7z is Windows-only, so use a system 7z on Linux and macOS
-        let sevenZip = '';
         for (const candidate of ['7z', '7zz', '7za']) {
-            sevenZip = yield io.which(candidate, false);
-            if (sevenZip) {
-                break;
+            const found = yield io.which(candidate, false);
+            if (found) {
+                return found;
             }
         }
+        return '';
+    });
+}
+exports.find7z = find7z;
+function extractArchive(archivePath, destDir) {
+    return __awaiter(this, void 0, void 0, function* () {
+        // Note: tc.extract7z can't be used: it's Windows-only, and without an explicit 7z path
+        // it relies on a script and 7zdec.exe shipped inside @actions/tool-cache, which ncc does not bundle into dist/
+        const sevenZip = yield find7z();
         if (!sevenZip) {
             throw new Error('Could not find a 7z executable (7z, 7zz or 7za) on the PATH, it is required to extract QtIFW');
         }
+        core.info(`Using 7z at '${sevenZip}'`);
         fs_1.default.mkdirSync(destDir, { recursive: true });
         yield exec.exec(sevenZip, ['x', '-y', `-o${destDir}`, archivePath], {
             silent: !core.isDebug()

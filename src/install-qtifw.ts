@@ -70,28 +70,30 @@ async function downloadArchive(
   return archivePath;
 }
 
+// 7-Zip is preinstalled and on the PATH on GitHub-hosted runners (eg via the 7zip.install choco package on Windows)
+export async function find7z(): Promise<string> {
+  for (const candidate of ['7z', '7zz', '7za']) {
+    const found = await io.which(candidate, false);
+    if (found) {
+      return found;
+    }
+  }
+  return '';
+}
+
 async function extractArchive(
   archivePath: string,
   destDir: string
 ): Promise<string> {
-  if (IS_WINDOWS) {
-    // Uses the 7zdec.exe bundled with @actions/tool-cache
-    return tc.extract7z(archivePath, destDir);
-  }
-
-  // tc.extract7z is Windows-only, so use a system 7z on Linux and macOS
-  let sevenZip = '';
-  for (const candidate of ['7z', '7zz', '7za']) {
-    sevenZip = await io.which(candidate, false);
-    if (sevenZip) {
-      break;
-    }
-  }
+  // Note: tc.extract7z can't be used: it's Windows-only, and without an explicit 7z path
+  // it relies on a script and 7zdec.exe shipped inside @actions/tool-cache, which ncc does not bundle into dist/
+  const sevenZip = await find7z();
   if (!sevenZip) {
     throw new Error(
       'Could not find a 7z executable (7z, 7zz or 7za) on the PATH, it is required to extract QtIFW'
     );
   }
+  core.info(`Using 7z at '${sevenZip}'`);
   fs.mkdirSync(destDir, {recursive: true});
   await exec.exec(sevenZip, ['x', '-y', `-o${destDir}`, archivePath], {
     silent: !core.isDebug()
