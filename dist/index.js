@@ -45333,10 +45333,14 @@ const PLATFORM_DARWIN = 'darwin';
 const PLATFORM_LINUX = 'linux';
 const PLATFORM = process.platform;
 const ARCH = process.arch;
+// We throw both Error objects and plain strings: get a message out of either
+function errorMessage(error) {
+    return error instanceof Error ? error.message : String(error);
+}
 function deleteFolderRecursive(directoryPath) {
     if (fs.existsSync(directoryPath)) {
         // core.info(`Wipping directory ${directoryPath}`);
-        fs.readdirSync(directoryPath).forEach((file, index) => {
+        fs.readdirSync(directoryPath).forEach(file => {
             const curPath = path.join(directoryPath, file);
             if (fs.lstatSync(curPath).isDirectory()) {
                 // recurse
@@ -45386,7 +45390,6 @@ function getOnlineRepoOsFolder(platform, arch) {
 // network errors and 5xx/429 responses a few times. Other 4xx fail right away.
 function httpGet(url_1) {
     return find_qtifw_awaiter(this, arguments, void 0, function* (url, maxAttempts = 3) {
-        var _a, _b;
         let lastError = '';
         for (let attempt = 1; attempt <= maxAttempts; ++attempt) {
             let retryable = true;
@@ -45399,7 +45402,9 @@ function httpGet(url_1) {
                 retryable = response.status >= 500 || response.status === 429;
             }
             catch (error) {
-                lastError = (_b = (_a = error.cause) === null || _a === void 0 ? void 0 : _a.message) !== null && _b !== void 0 ? _b : error.message;
+                // fetch throws 'fetch failed', with the actual reason (eg ECONNREFUSED) in its cause
+                const cause = error.cause;
+                lastError = errorMessage(cause !== null && cause !== void 0 ? cause : error);
             }
             if (!retryable || attempt === maxAttempts) {
                 break;
@@ -46352,7 +46357,7 @@ function downloadArchive(archive, destPath) {
         }
         catch (error) {
             // download.qt.io redirects to a mirror, try once more in case we got a bad one
-            warning(`Initial download failed '${archive.url}' with error: ${error.message}. Retrying once.`);
+            warning(`Initial download failed '${archive.url}' with error: ${errorMessage(error)}. Retrying once.`);
             if (external_fs_namespaceObject.existsSync(destPath)) {
                 external_fs_namespaceObject.unlinkSync(destPath);
             }
@@ -46518,7 +46523,8 @@ function run() {
             yield installQtIFW(archive);
         }
         catch (err) {
-            setFailed(err.message);
+            // Most of our errors are thrown as strings, which have no .message
+            setFailed(errorMessage(err));
         }
     });
 }

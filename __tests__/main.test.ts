@@ -1,6 +1,7 @@
 import {expect, it, test} from 'vitest';
 import * as findQtIFW from '../src/find-qtifw.js';
 import * as installQtIFW from '../src/install-qtifw.js';
+import {errorMessage} from '../src/utils.js';
 
 import * as path from 'path';
 import {fileURLToPath} from 'url';
@@ -295,4 +296,10 @@ test('findBinDir returns null when not found', () => {
   } finally {
     fs.rmSync(root, {recursive: true, force: true});
   }
+});
+
+test('errorMessage handles Error objects and plain strings', () => {
+  expect(errorMessage(new Error('boom'))).toEqual('boom');
+  // We throw plain strings in places: those have no .message
+  expect(errorMessage('plain string')).toEqual('plain string');
 });

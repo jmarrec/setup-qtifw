@@ -7,7 +7,8 @@ import {
   ARCH,
   PLATFORM_WINDOWS,
   PLATFORM_DARWIN,
-  PLATFORM_LINUX
+  PLATFORM_LINUX,
+  errorMessage
 } from './utils.js';
 
 // The prebuilt QtIFW binaries live in the online repository used by the Qt
@@ -40,8 +41,10 @@ export async function httpGet(url: string, maxAttempts = 3): Promise<string> {
       }
       lastError = `HTTP ${response.status} ${response.statusText}`;
       retryable = response.status >= 500 || response.status === 429;
-    } catch (error: any) {
-      lastError = error.cause?.message ?? error.message;
+    } catch (error) {
+      // fetch throws 'fetch failed', with the actual reason (eg ECONNREFUSED) in its cause
+      const cause = (error as {cause?: unknown}).cause;
+      lastError = errorMessage(cause ?? error);
     }
     if (!retryable || attempt === maxAttempts) {
       break;

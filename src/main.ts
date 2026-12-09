@@ -1,7 +1,7 @@
 import * as core from '@actions/core';
 import * as findQtIFW from './find-qtifw.js';
 import * as installQtIFW from './install-qtifw.js';
-import {ARCH, PLATFORM} from './utils.js';
+import {ARCH, PLATFORM, errorMessage} from './utils.js';
 
 async function run(): Promise<void> {
   try {
@@ -27,8 +27,9 @@ async function run(): Promise<void> {
 
     core.info('Launching install');
     await installQtIFW.installQtIFW(archive);
-  } catch (err: any) {
-    core.setFailed(err.message);
+  } catch (err) {
+    // Most of our errors are thrown as strings, which have no .message
+    core.setFailed(errorMessage(err));
   }
 }
 

@@ -7,7 +7,7 @@ import * as exec from '@actions/exec';
 import * as io from '@actions/io';
 import {IIfwArchive} from './find-qtifw.js';
 
-import {IS_WINDOWS, IS_LINUX, ARCH} from './utils.js';
+import {IS_WINDOWS, IS_LINUX, ARCH, errorMessage} from './utils.js';
 
 export function getWorkingQtIFWWorkingDirectory() {
   let qtIFWPathDestDir: string;
@@ -50,10 +50,10 @@ async function downloadArchive(
   let archivePath: string;
   try {
     archivePath = await tc.downloadTool(archive.url, destPath);
-  } catch (error: any) {
+  } catch (error) {
     // download.qt.io redirects to a mirror, try once more in case we got a bad one
     core.warning(
-      `Initial download failed '${archive.url}' with error: ${error.message}. Retrying once.`
+      `Initial download failed '${archive.url}' with error: ${errorMessage(error)}. Retrying once.`
     );
     if (fs.existsSync(destPath)) {
       fs.unlinkSync(destPath);
