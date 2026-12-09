@@ -31,12 +31,11 @@
   "dependencies": {
     "@actions/core": "^1.10.0",
     "@actions/tool-cache": "^2.0.1",
-    "cheerio": "*",
+    "cheerio": "^1.2.0",
     "semver": "^7.5.4",
     "uuid": "^9.0.0"
   },
   "devDependencies": {
-    "@types/cheerio": "^0.22.31",
     "@types/jest": "^29.5.4",
     "@types/node": "^24.19.4",
     "@types/semver": "^7.5.0",

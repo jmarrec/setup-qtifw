@@ -1,6 +1,6 @@
 import * as core from '@actions/core';
 import * as semver from 'semver';
-import cheerio from 'cheerio';
+import * as cheerio from 'cheerio/slim';
 
 import {
   PLATFORM,
@@ -54,13 +54,12 @@ export async function httpGet(url: string, maxAttempts = 3): Promise<string> {
   throw `Failed request to '${url}': ${lastError}`;
 }
 
-// Returns the 'tools_ifw_XYZ' folder names available for this OS folder
-export async function listIfwFolders(osFolder: string): Promise<string[]> {
-  const indexUrl = `${ONLINE_REPO_URL}${osFolder}/ifw/`;
-  const html = await httpGet(indexUrl);
+// Extract the 'tools_ifw_XYZ' folder names from an online repository directory listing
+export function parseIfwFolders(html: string): string[] {
   const $ = cheerio.load(html);
   const folders: string[] = [];
-  $('table tbody tr td a').each((i, elem) => {
+  // Any link to a tools_ifw_XYZ/ folder (don't rely on the table structure: eg htmlparser2 adds no implicit <tbody>)
+  $('a[href]').each((i, elem) => {
     const href = $(elem).attr('href');
     const m = href?.match(/^(tools_ifw_\d+)\/$/);
     if (m) {
@@ -68,6 +67,11 @@ export async function listIfwFolders(osFolder: string): Promise<string[]> {
     }
   });
   return folders;
+}
+
+// Returns the 'tools_ifw_XYZ' folder names available for this OS folder
+export async function listIfwFolders(osFolder: string): Promise<string[]> {
+  return parseIfwFolders(await httpGet(`${ONLINE_REPO_URL}${osFolder}/ifw/`));
 }
 
 // Info about the single package listed in a tools_ifw_XYZ/Updates.xml
@@ -79,22 +83,33 @@ export interface IIfwPackage {
   archive: string; // eg 'ifw-linux-x64.7z'
 }
 
-export async function getIfwPackage(
-  osFolder: string,
+// Parse the first <PackageUpdate> of an Updates.xml. Returns null if it can't
+export function parseIfwPackage(
+  xml: string,
   folder: string
-): Promise<IIfwPackage> {
-  const updatesUrl = `${ONLINE_REPO_URL}${osFolder}/ifw/${folder}/Updates.xml`;
-  const xml = await httpGet(updatesUrl);
-  const $ = cheerio.load(xml, {xmlMode: true});
+): IIfwPackage | null {
+  const $ = cheerio.load(xml, {xml: true});
   const pkg = $('Updates > PackageUpdate').first();
   const name = pkg.children('Name').text().trim();
   const fullVersion = pkg.children('Version').text().trim();
   const archive = pkg.children('DownloadableArchives').text().trim();
   const version = semver.coerce(fullVersion);
   if (!name || !fullVersion || !archive || version == null) {
-    throw `Could not parse package info from '${updatesUrl}'`;
+    return null;
   }
   return {folder, name, fullVersion, version, archive};
+}
+
+export async function getIfwPackage(
+  osFolder: string,
+  folder: string
+): Promise<IIfwPackage> {
+  const updatesUrl = `${ONLINE_REPO_URL}${osFolder}/ifw/${folder}/Updates.xml`;
+  const pkg = parseIfwPackage(await httpGet(updatesUrl), folder);
+  if (pkg == null) {
+    throw `Could not parse package info from '${updatesUrl}'`;
+  }
+  return pkg;
 }
 
 export async function requestQtIndex(

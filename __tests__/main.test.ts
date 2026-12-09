@@ -23,6 +23,46 @@ test('getOnlineRepoOsFolder', () => {
   expect(() => findQtIFW.getOnlineRepoOsFolder('aix', 'x64')).toThrow();
 });
 
+const FIXTURES = path.join(__dirname, 'fixtures');
+
+test('parseIfwFolders (offline)', () => {
+  // Real listing of linux_x64/ifw/ as of 2026-12
+  const html = fs.readFileSync(path.join(FIXTURES, 'ifw-listing.html'), 'utf8');
+  expect(findQtIFW.parseIfwFolders(html)).toEqual([
+    'tools_ifw_411',
+    'tools_ifw_410',
+    'tools_ifw_49',
+    'tools_ifw_48',
+    'tools_ifw_47'
+  ]);
+  expect(findQtIFW.parseIfwFolders('<html><body>nope</body></html>')).toEqual(
+    []
+  );
+});
+
+test.each([
+  ['tools_ifw_47', 'qt.tools.ifw.47', '4.7.0-0-202402231255', '4.7.0'],
+  ['tools_ifw_411', 'qt.tools.ifw.411', '4.11.1-0-202612021339', '4.11.1']
+])('parseIfwPackage %s (offline)', (folder, name, fullVersion, version) => {
+  // 4.7 has no <Operations>, 4.11 has one
+  const xml = fs.readFileSync(
+    path.join(FIXTURES, `Updates-${folder}.xml`),
+    'utf8'
+  );
+  const pkg = findQtIFW.parseIfwPackage(xml, folder);
+  expect(pkg).not.toBeNull();
+  expect(pkg?.folder).toEqual(folder);
+  expect(pkg?.name).toEqual(name);
+  expect(pkg?.fullVersion).toEqual(fullVersion);
+  expect(pkg?.version.version).toEqual(version);
+  expect(pkg?.archive).toEqual('ifw-linux-x64.7z');
+});
+
+test('parseIfwPackage returns null on unexpected content', () => {
+  expect(findQtIFW.parseIfwPackage('<Updates></Updates>', 'x')).toBeNull();
+  expect(findQtIFW.parseIfwPackage('not xml at all', 'x')).toBeNull();
+});
+
 test('listIfwFolders', async () => {
   const folders = await findQtIFW.listIfwFolders('linux_x64');
   expect(folders).toEqual(

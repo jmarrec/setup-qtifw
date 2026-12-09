@@ -38,14 +38,11 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
         step((generator = generator.apply(thisArg, _arguments || [])).next());
     });
 };
-var __importDefault = (this && this.__importDefault) || function (mod) {
-    return (mod && mod.__esModule) ? mod : { "default": mod };
-};
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.getArchiveLinkForSpecificVersion = exports.getIfwFolderForVersion = exports.requestQtIndex = exports.getIfwPackage = exports.listIfwFolders = exports.httpGet = exports.getOnlineRepoOsFolder = exports.ONLINE_REPO_URL = void 0;
+exports.getArchiveLinkForSpecificVersion = exports.getIfwFolderForVersion = exports.requestQtIndex = exports.getIfwPackage = exports.parseIfwPackage = exports.listIfwFolders = exports.parseIfwFolders = exports.httpGet = exports.getOnlineRepoOsFolder = exports.ONLINE_REPO_URL = void 0;
 const core = __importStar(__nccwpck_require__(2186));
 const semver = __importStar(__nccwpck_require__(1383));
-const cheerio_1 = __importDefault(__nccwpck_require__(4612));
+const cheerio = __importStar(__nccwpck_require__(8899));
 const utils_1 = __nccwpck_require__(918);
 // The prebuilt QtIFW binaries live in the online repository used by the Qt
 // Online Installer: <ROOT>/<os>/ifw/tools_ifw_<MAJMIN>/Updates.xml
@@ -94,38 +91,50 @@ function httpGet(url, maxAttempts = 3) {
     });
 }
 exports.httpGet = httpGet;
+// Extract the 'tools_ifw_XYZ' folder names from an online repository directory listing
+function parseIfwFolders(html) {
+    const $ = cheerio.load(html);
+    const folders = [];
+    // Any link to a tools_ifw_XYZ/ folder (don't rely on the table structure: eg htmlparser2 adds no implicit <tbody>)
+    $('a[href]').each((i, elem) => {
+        const href = $(elem).attr('href');
+        const m = href === null || href === void 0 ? void 0 : href.match(/^(tools_ifw_\d+)\/$/);
+        if (m) {
+            folders.push(m[1]);
+        }
+    });
+    return folders;
+}
+exports.parseIfwFolders = parseIfwFolders;
 // Returns the 'tools_ifw_XYZ' folder names available for this OS folder
 function listIfwFolders(osFolder) {
     return __awaiter(this, void 0, void 0, function* () {
-        const indexUrl = `${exports.ONLINE_REPO_URL}${osFolder}/ifw/`;
-        const html = yield httpGet(indexUrl);
-        const $ = cheerio_1.default.load(html);
-        const folders = [];
-        $('table tbody tr td a').each((i, elem) => {
-            const href = $(elem).attr('href');
-            const m = href === null || href === void 0 ? void 0 : href.match(/^(tools_ifw_\d+)\/$/);
-            if (m) {
-                folders.push(m[1]);
-            }
-        });
-        return folders;
+        return parseIfwFolders(yield httpGet(`${exports.ONLINE_REPO_URL}${osFolder}/ifw/`));
     });
 }
 exports.listIfwFolders = listIfwFolders;
+// Parse the first <PackageUpdate> of an Updates.xml. Returns null if it can't
+function parseIfwPackage(xml, folder) {
+    const $ = cheerio.load(xml, { xml: true });
+    const pkg = $('Updates > PackageUpdate').first();
+    const name = pkg.children('Name').text().trim();
+    const fullVersion = pkg.children('Version').text().trim();
+    const archive = pkg.children('DownloadableArchives').text().trim();
+    const version = semver.coerce(fullVersion);
+    if (!name || !fullVersion || !archive || version == null) {
+        return null;
+    }
+    return { folder, name, fullVersion, version, archive };
+}
+exports.parseIfwPackage = parseIfwPackage;
 function getIfwPackage(osFolder, folder) {
     return __awaiter(this, void 0, void 0, function* () {
         const updatesUrl = `${exports.ONLINE_REPO_URL}${osFolder}/ifw/${folder}/Updates.xml`;
-        const xml = yield httpGet(updatesUrl);
-        const $ = cheerio_1.default.load(xml, { xmlMode: true });
-        const pkg = $('Updates > PackageUpdate').first();
-        const name = pkg.children('Name').text().trim();
-        const fullVersion = pkg.children('Version').text().trim();
-        const archive = pkg.children('DownloadableArchives').text().trim();
-        const version = semver.coerce(fullVersion);
-        if (!name || !fullVersion || !archive || version == null) {
+        const pkg = parseIfwPackage(yield httpGet(updatesUrl), folder);
+        if (pkg == null) {
             throw `Could not parse package info from '${updatesUrl}'`;
         }
-        return { folder, name, fullVersion, version, archive };
+        return pkg;
     });
 }
 exports.getIfwPackage = getIfwPackage;
@@ -6902,3627 +6911,6 @@ exports.getLimit = getLimit;
 
 /***/ }),
 
-/***/ 8596:
-/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
-
-"use strict";
-
-/**
- * Methods for getting and modifying attributes.
- *
- * @module cheerio/attributes
- */
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.toggleClass = exports.removeClass = exports.addClass = exports.hasClass = exports.removeAttr = exports.val = exports.data = exports.prop = exports.attr = void 0;
-var static_js_1 = __nccwpck_require__(2);
-var utils_js_1 = __nccwpck_require__(1183);
-var domutils_1 = __nccwpck_require__(1754);
-var hasOwn = Object.prototype.hasOwnProperty;
-var rspace = /\s+/;
-var dataAttrPrefix = 'data-';
-/*
- * Lookup table for coercing string data-* attributes to their corresponding
- * JavaScript primitives
- */
-var primitives = {
-    null: null,
-    true: true,
-    false: false,
-};
-// Attributes that are booleans
-var rboolean = /^(?:autofocus|autoplay|async|checked|controls|defer|disabled|hidden|loop|multiple|open|readonly|required|scoped|selected)$/i;
-// Matches strings that look like JSON objects or arrays
-var rbrace = /^{[^]*}$|^\[[^]*]$/;
-function getAttr(elem, name, xmlMode) {
-    var _a;
-    if (!elem || !(0, utils_js_1.isTag)(elem))
-        return undefined;
-    (_a = elem.attribs) !== null && _a !== void 0 ? _a : (elem.attribs = {});
-    // Return the entire attribs object if no attribute specified
-    if (!name) {
-        return elem.attribs;
-    }
-    if (hasOwn.call(elem.attribs, name)) {
-        // Get the (decoded) attribute
-        return !xmlMode && rboolean.test(name) ? name : elem.attribs[name];
-    }
-    // Mimic the DOM and return text content as value for `option's`
-    if (elem.name === 'option' && name === 'value') {
-        return (0, static_js_1.text)(elem.children);
-    }
-    // Mimic DOM with default value for radios/checkboxes
-    if (elem.name === 'input' &&
-        (elem.attribs['type'] === 'radio' || elem.attribs['type'] === 'checkbox') &&
-        name === 'value') {
-        return 'on';
-    }
-    return undefined;
-}
-/**
- * Sets the value of an attribute. The attribute will be deleted if the value is `null`.
- *
- * @private
- * @param el - The element to set the attribute on.
- * @param name - The attribute's name.
- * @param value - The attribute's value.
- */
-function setAttr(el, name, value) {
-    if (value === null) {
-        removeAttribute(el, name);
-    }
-    else {
-        el.attribs[name] = "".concat(value);
-    }
-}
-function attr(name, value) {
-    // Set the value (with attr map support)
-    if (typeof name === 'object' || value !== undefined) {
-        if (typeof value === 'function') {
-            if (typeof name !== 'string') {
-                {
-                    throw new Error('Bad combination of arguments.');
-                }
-            }
-            return (0, utils_js_1.domEach)(this, function (el, i) {
-                if ((0, utils_js_1.isTag)(el))
-                    setAttr(el, name, value.call(el, i, el.attribs[name]));
-            });
-        }
-        return (0, utils_js_1.domEach)(this, function (el) {
-            if (!(0, utils_js_1.isTag)(el))
-                return;
-            if (typeof name === 'object') {
-                Object.keys(name).forEach(function (objName) {
-                    var objValue = name[objName];
-                    setAttr(el, objName, objValue);
-                });
-            }
-            else {
-                setAttr(el, name, value);
-            }
-        });
-    }
-    return arguments.length > 1
-        ? this
-        : getAttr(this[0], name, this.options.xmlMode);
-}
-exports.attr = attr;
-/**
- * Gets a node's prop.
- *
- * @private
- * @category Attributes
- * @param el - Element to get the prop of.
- * @param name - Name of the prop.
- * @returns The prop's value.
- */
-function getProp(el, name, xmlMode) {
-    return name in el
-        ? // @ts-expect-error TS doesn't like us accessing the value directly here.
-            el[name]
-        : !xmlMode && rboolean.test(name)
-            ? getAttr(el, name, false) !== undefined
-            : getAttr(el, name, xmlMode);
-}
-/**
- * Sets the value of a prop.
- *
- * @private
- * @param el - The element to set the prop on.
- * @param name - The prop's name.
- * @param value - The prop's value.
- */
-function setProp(el, name, value, xmlMode) {
-    if (name in el) {
-        // @ts-expect-error Overriding value
-        el[name] = value;
-    }
-    else {
-        setAttr(el, name, !xmlMode && rboolean.test(name) ? (value ? '' : null) : "".concat(value));
-    }
-}
-function prop(name, value) {
-    var _this = this;
-    var _a;
-    if (typeof name === 'string' && value === undefined) {
-        var el = this[0];
-        if (!el || !(0, utils_js_1.isTag)(el))
-            return undefined;
-        switch (name) {
-            case 'style': {
-                var property_1 = this.css();
-                var keys = Object.keys(property_1);
-                keys.forEach(function (p, i) {
-                    property_1[i] = p;
-                });
-                property_1.length = keys.length;
-                return property_1;
-            }
-            case 'tagName':
-            case 'nodeName': {
-                return el.name.toUpperCase();
-            }
-            case 'href':
-            case 'src': {
-                var prop_1 = (_a = el.attribs) === null || _a === void 0 ? void 0 : _a[name];
-                /* eslint-disable node/no-unsupported-features/node-builtins */
-                if (typeof URL !== 'undefined' &&
-                    ((name === 'href' && (el.tagName === 'a' || el.name === 'link')) ||
-                        (name === 'src' &&
-                            (el.tagName === 'img' ||
-                                el.tagName === 'iframe' ||
-                                el.tagName === 'audio' ||
-                                el.tagName === 'video' ||
-                                el.tagName === 'source'))) &&
-                    prop_1 !== undefined &&
-                    this.options.baseURI) {
-                    return new URL(prop_1, this.options.baseURI).href;
-                }
-                /* eslint-enable node/no-unsupported-features/node-builtins */
-                return prop_1;
-            }
-            case 'innerText': {
-                return (0, domutils_1.innerText)(el);
-            }
-            case 'textContent': {
-                return (0, domutils_1.textContent)(el);
-            }
-            case 'outerHTML':
-                return this.clone().wrap('<container />').parent().html();
-            case 'innerHTML':
-                return this.html();
-            default:
-                return getProp(el, name, this.options.xmlMode);
-        }
-    }
-    if (typeof name === 'object' || value !== undefined) {
-        if (typeof value === 'function') {
-            if (typeof name === 'object') {
-                throw new Error('Bad combination of arguments.');
-            }
-            return (0, utils_js_1.domEach)(this, function (el, i) {
-                if ((0, utils_js_1.isTag)(el)) {
-                    setProp(el, name, value.call(el, i, getProp(el, name, _this.options.xmlMode)), _this.options.xmlMode);
-                }
-            });
-        }
-        return (0, utils_js_1.domEach)(this, function (el) {
-            if (!(0, utils_js_1.isTag)(el))
-                return;
-            if (typeof name === 'object') {
-                Object.keys(name).forEach(function (key) {
-                    var val = name[key];
-                    setProp(el, key, val, _this.options.xmlMode);
-                });
-            }
-            else {
-                setProp(el, name, value, _this.options.xmlMode);
-            }
-        });
-    }
-    return undefined;
-}
-exports.prop = prop;
-/**
- * Sets the value of a data attribute.
- *
- * @private
- * @param el - The element to set the data attribute on.
- * @param name - The data attribute's name.
- * @param value - The data attribute's value.
- */
-function setData(el, name, value) {
-    var _a;
-    var elem = el;
-    (_a = elem.data) !== null && _a !== void 0 ? _a : (elem.data = {});
-    if (typeof name === 'object')
-        Object.assign(elem.data, name);
-    else if (typeof name === 'string' && value !== undefined) {
-        elem.data[name] = value;
-    }
-}
-/**
- * Read the specified attribute from the equivalent HTML5 `data-*` attribute,
- * and (if present) cache the value in the node's internal data store. If no
- * attribute name is specified, read _all_ HTML5 `data-*` attributes in this manner.
- *
- * @private
- * @category Attributes
- * @param el - Element to get the data attribute of.
- * @param name - Name of the data attribute.
- * @returns The data attribute's value, or a map with all of the data attributes.
- */
-function readData(el, name) {
-    var domNames;
-    var jsNames;
-    var value;
-    if (name == null) {
-        domNames = Object.keys(el.attribs).filter(function (attrName) {
-            return attrName.startsWith(dataAttrPrefix);
-        });
-        jsNames = domNames.map(function (domName) {
-            return (0, utils_js_1.camelCase)(domName.slice(dataAttrPrefix.length));
-        });
-    }
-    else {
-        domNames = [dataAttrPrefix + (0, utils_js_1.cssCase)(name)];
-        jsNames = [name];
-    }
-    for (var idx = 0; idx < domNames.length; ++idx) {
-        var domName = domNames[idx];
-        var jsName = jsNames[idx];
-        if (hasOwn.call(el.attribs, domName) &&
-            !hasOwn.call(el.data, jsName)) {
-            value = el.attribs[domName];
-            if (hasOwn.call(primitives, value)) {
-                value = primitives[value];
-            }
-            else if (value === String(Number(value))) {
-                value = Number(value);
-            }
-            else if (rbrace.test(value)) {
-                try {
-                    value = JSON.parse(value);
-                }
-                catch (e) {
-                    /* Ignore */
-                }
-            }
-            el.data[jsName] = value;
-        }
-    }
-    return name == null ? el.data : value;
-}
-function data(name, value) {
-    var _a;
-    var elem = this[0];
-    if (!elem || !(0, utils_js_1.isTag)(elem))
-        return;
-    var dataEl = elem;
-    (_a = dataEl.data) !== null && _a !== void 0 ? _a : (dataEl.data = {});
-    // Return the entire data object if no data specified
-    if (!name) {
-        return readData(dataEl);
-    }
-    // Set the value (with attr map support)
-    if (typeof name === 'object' || value !== undefined) {
-        (0, utils_js_1.domEach)(this, function (el) {
-            if ((0, utils_js_1.isTag)(el)) {
-                if (typeof name === 'object')
-                    setData(el, name);
-                else
-                    setData(el, name, value);
-            }
-        });
-        return this;
-    }
-    if (hasOwn.call(dataEl.data, name)) {
-        return dataEl.data[name];
-    }
-    return readData(dataEl, name);
-}
-exports.data = data;
-function val(value) {
-    var querying = arguments.length === 0;
-    var element = this[0];
-    if (!element || !(0, utils_js_1.isTag)(element))
-        return querying ? undefined : this;
-    switch (element.name) {
-        case 'textarea':
-            return this.text(value);
-        case 'select': {
-            var option = this.find('option:selected');
-            if (!querying) {
-                if (this.attr('multiple') == null && typeof value === 'object') {
-                    return this;
-                }
-                this.find('option').removeAttr('selected');
-                var values = typeof value !== 'object' ? [value] : value;
-                for (var i = 0; i < values.length; i++) {
-                    this.find("option[value=\"".concat(values[i], "\"]")).attr('selected', '');
-                }
-                return this;
-            }
-            return this.attr('multiple')
-                ? option.toArray().map(function (el) { return (0, static_js_1.text)(el.children); })
-                : option.attr('value');
-        }
-        case 'input':
-        case 'option':
-            return querying
-                ? this.attr('value')
-                : this.attr('value', value);
-    }
-    return undefined;
-}
-exports.val = val;
-/**
- * Remove an attribute.
- *
- * @private
- * @param elem - Node to remove attribute from.
- * @param name - Name of the attribute to remove.
- */
-function removeAttribute(elem, name) {
-    if (!elem.attribs || !hasOwn.call(elem.attribs, name))
-        return;
-    delete elem.attribs[name];
-}
-/**
- * Splits a space-separated list of names to individual names.
- *
- * @category Attributes
- * @param names - Names to split.
- * @returns - Split names.
- */
-function splitNames(names) {
-    return names ? names.trim().split(rspace) : [];
-}
-/**
- * Method for removing attributes by `name`.
- *
- * @category Attributes
- * @example
- *
- * ```js
- * $('.pear').removeAttr('class').html();
- * //=> <li>Pear</li>
- *
- * $('.apple').attr('id', 'favorite');
- * $('.apple').removeAttr('id class').html();
- * //=> <li>Apple</li>
- * ```
- *
- * @param name - Name of the attribute.
- * @returns The instance itself.
- * @see {@link https://api.jquery.com/removeAttr/}
- */
-function removeAttr(name) {
-    var attrNames = splitNames(name);
-    var _loop_1 = function (i) {
-        (0, utils_js_1.domEach)(this_1, function (elem) {
-            if ((0, utils_js_1.isTag)(elem))
-                removeAttribute(elem, attrNames[i]);
-        });
-    };
-    var this_1 = this;
-    for (var i = 0; i < attrNames.length; i++) {
-        _loop_1(i);
-    }
-    return this;
-}
-exports.removeAttr = removeAttr;
-/**
- * Check to see if _any_ of the matched elements have the given `className`.
- *
- * @category Attributes
- * @example
- *
- * ```js
- * $('.pear').hasClass('pear');
- * //=> true
- *
- * $('apple').hasClass('fruit');
- * //=> false
- *
- * $('li').hasClass('pear');
- * //=> true
- * ```
- *
- * @param className - Name of the class.
- * @returns Indicates if an element has the given `className`.
- * @see {@link https://api.jquery.com/hasClass/}
- */
-function hasClass(className) {
-    return this.toArray().some(function (elem) {
-        var clazz = (0, utils_js_1.isTag)(elem) && elem.attribs['class'];
-        var idx = -1;
-        if (clazz && className.length) {
-            while ((idx = clazz.indexOf(className, idx + 1)) > -1) {
-                var end = idx + className.length;
-                if ((idx === 0 || rspace.test(clazz[idx - 1])) &&
-                    (end === clazz.length || rspace.test(clazz[end]))) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    });
-}
-exports.hasClass = hasClass;
-/**
- * Adds class(es) to all of the matched elements. Also accepts a `function`.
- *
- * @category Attributes
- * @example
- *
- * ```js
- * $('.pear').addClass('fruit').html();
- * //=> <li class="pear fruit">Pear</li>
- *
- * $('.apple').addClass('fruit red').html();
- * //=> <li class="apple fruit red">Apple</li>
- * ```
- *
- * @param value - Name of new class.
- * @returns The instance itself.
- * @see {@link https://api.jquery.com/addClass/}
- */
-function addClass(value) {
-    // Support functions
-    if (typeof value === 'function') {
-        return (0, utils_js_1.domEach)(this, function (el, i) {
-            if ((0, utils_js_1.isTag)(el)) {
-                var className = el.attribs['class'] || '';
-                addClass.call([el], value.call(el, i, className));
-            }
-        });
-    }
-    // Return if no value or not a string or function
-    if (!value || typeof value !== 'string')
-        return this;
-    var classNames = value.split(rspace);
-    var numElements = this.length;
-    for (var i = 0; i < numElements; i++) {
-        var el = this[i];
-        // If selected element isn't a tag, move on
-        if (!(0, utils_js_1.isTag)(el))
-            continue;
-        // If we don't already have classes — always set xmlMode to false here, as it doesn't matter for classes
-        var className = getAttr(el, 'class', false);
-        if (!className) {
-            setAttr(el, 'class', classNames.join(' ').trim());
-        }
-        else {
-            var setClass = " ".concat(className, " ");
-            // Check if class already exists
-            for (var j = 0; j < classNames.length; j++) {
-                var appendClass = "".concat(classNames[j], " ");
-                if (!setClass.includes(" ".concat(appendClass)))
-                    setClass += appendClass;
-            }
-            setAttr(el, 'class', setClass.trim());
-        }
-    }
-    return this;
-}
-exports.addClass = addClass;
-/**
- * Removes one or more space-separated classes from the selected elements. If no
- * `className` is defined, all classes will be removed. Also accepts a `function`.
- *
- * @category Attributes
- * @example
- *
- * ```js
- * $('.pear').removeClass('pear').html();
- * //=> <li class="">Pear</li>
- *
- * $('.apple').addClass('red').removeClass().html();
- * //=> <li class="">Apple</li>
- * ```
- *
- * @param name - Name of the class. If not specified, removes all elements.
- * @returns The instance itself.
- * @see {@link https://api.jquery.com/removeClass/}
- */
-function removeClass(name) {
-    // Handle if value is a function
-    if (typeof name === 'function') {
-        return (0, utils_js_1.domEach)(this, function (el, i) {
-            if ((0, utils_js_1.isTag)(el)) {
-                removeClass.call([el], name.call(el, i, el.attribs['class'] || ''));
-            }
-        });
-    }
-    var classes = splitNames(name);
-    var numClasses = classes.length;
-    var removeAll = arguments.length === 0;
-    return (0, utils_js_1.domEach)(this, function (el) {
-        if (!(0, utils_js_1.isTag)(el))
-            return;
-        if (removeAll) {
-            // Short circuit the remove all case as this is the nice one
-            el.attribs['class'] = '';
-        }
-        else {
-            var elClasses = splitNames(el.attribs['class']);
-            var changed = false;
-            for (var j = 0; j < numClasses; j++) {
-                var index = elClasses.indexOf(classes[j]);
-                if (index >= 0) {
-                    elClasses.splice(index, 1);
-                    changed = true;
-                    /*
-                     * We have to do another pass to ensure that there are not duplicate
-                     * classes listed
-                     */
-                    j--;
-                }
-            }
-            if (changed) {
-                el.attribs['class'] = elClasses.join(' ');
-            }
-        }
-    });
-}
-exports.removeClass = removeClass;
-/**
- * Add or remove class(es) from the matched elements, depending on either the
- * class's presence or the value of the switch argument. Also accepts a `function`.
- *
- * @category Attributes
- * @example
- *
- * ```js
- * $('.apple.green').toggleClass('fruit green red').html();
- * //=> <li class="apple fruit red">Apple</li>
- *
- * $('.apple.green').toggleClass('fruit green red', true).html();
- * //=> <li class="apple green fruit red">Apple</li>
- * ```
- *
- * @param value - Name of the class. Can also be a function.
- * @param stateVal - If specified the state of the class.
- * @returns The instance itself.
- * @see {@link https://api.jquery.com/toggleClass/}
- */
-function toggleClass(value, stateVal) {
-    // Support functions
-    if (typeof value === 'function') {
-        return (0, utils_js_1.domEach)(this, function (el, i) {
-            if ((0, utils_js_1.isTag)(el)) {
-                toggleClass.call([el], value.call(el, i, el.attribs['class'] || '', stateVal), stateVal);
-            }
-        });
-    }
-    // Return if no value or not a string or function
-    if (!value || typeof value !== 'string')
-        return this;
-    var classNames = value.split(rspace);
-    var numClasses = classNames.length;
-    var state = typeof stateVal === 'boolean' ? (stateVal ? 1 : -1) : 0;
-    var numElements = this.length;
-    for (var i = 0; i < numElements; i++) {
-        var el = this[i];
-        // If selected element isn't a tag, move on
-        if (!(0, utils_js_1.isTag)(el))
-            continue;
-        var elementClasses = splitNames(el.attribs['class']);
-        // Check if class already exists
-        for (var j = 0; j < numClasses; j++) {
-            // Check if the class name is currently defined
-            var index = elementClasses.indexOf(classNames[j]);
-            // Add if stateValue === true or we are toggling and there is no value
-            if (state >= 0 && index < 0) {
-                elementClasses.push(classNames[j]);
-            }
-            else if (state <= 0 && index >= 0) {
-                // Otherwise remove but only if the item exists
-                elementClasses.splice(index, 1);
-            }
-        }
-        el.attribs['class'] = elementClasses.join(' ');
-    }
-    return this;
-}
-exports.toggleClass = toggleClass;
-//# sourceMappingURL=attributes.js.map
-
-/***/ }),
-
-/***/ 7084:
-/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
-
-"use strict";
-
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.css = void 0;
-var utils_js_1 = __nccwpck_require__(1183);
-/**
- * Set multiple CSS properties for every matched element.
- *
- * @category CSS
- * @param prop - The names of the properties.
- * @param val - The new values.
- * @returns The instance itself.
- * @see {@link https://api.jquery.com/css/}
- */
-function css(prop, val) {
-    if ((prop != null && val != null) ||
-        // When `prop` is a "plain" object
-        (typeof prop === 'object' && !Array.isArray(prop))) {
-        return (0, utils_js_1.domEach)(this, function (el, i) {
-            if ((0, utils_js_1.isTag)(el)) {
-                // `prop` can't be an array here anymore.
-                setCss(el, prop, val, i);
-            }
-        });
-    }
-    if (this.length === 0) {
-        return undefined;
-    }
-    return getCss(this[0], prop);
-}
-exports.css = css;
-/**
- * Set styles of all elements.
- *
- * @private
- * @param el - Element to set style of.
- * @param prop - Name of property.
- * @param value - Value to set property to.
- * @param idx - Optional index within the selection.
- */
-function setCss(el, prop, value, idx) {
-    if (typeof prop === 'string') {
-        var styles = getCss(el);
-        var val = typeof value === 'function' ? value.call(el, idx, styles[prop]) : value;
-        if (val === '') {
-            delete styles[prop];
-        }
-        else if (val != null) {
-            styles[prop] = val;
-        }
-        el.attribs['style'] = stringify(styles);
-    }
-    else if (typeof prop === 'object') {
-        Object.keys(prop).forEach(function (k, i) {
-            setCss(el, k, prop[k], i);
-        });
-    }
-}
-function getCss(el, prop) {
-    if (!el || !(0, utils_js_1.isTag)(el))
-        return;
-    var styles = parse(el.attribs['style']);
-    if (typeof prop === 'string') {
-        return styles[prop];
-    }
-    if (Array.isArray(prop)) {
-        var newStyles_1 = {};
-        prop.forEach(function (item) {
-            if (styles[item] != null) {
-                newStyles_1[item] = styles[item];
-            }
-        });
-        return newStyles_1;
-    }
-    return styles;
-}
-/**
- * Stringify `obj` to styles.
- *
- * @private
- * @category CSS
- * @param obj - Object to stringify.
- * @returns The serialized styles.
- */
-function stringify(obj) {
-    return Object.keys(obj).reduce(function (str, prop) { return "".concat(str).concat(str ? ' ' : '').concat(prop, ": ").concat(obj[prop], ";"); }, '');
-}
-/**
- * Parse `styles`.
- *
- * @private
- * @category CSS
- * @param styles - Styles to be parsed.
- * @returns The parsed styles.
- */
-function parse(styles) {
-    styles = (styles || '').trim();
-    if (!styles)
-        return {};
-    var obj = {};
-    var key;
-    for (var _i = 0, _a = styles.split(';'); _i < _a.length; _i++) {
-        var str = _a[_i];
-        var n = str.indexOf(':');
-        // If there is no :, or if it is the first/last character, add to the previous item's value
-        if (n < 1 || n === str.length - 1) {
-            var trimmed = str.trimEnd();
-            if (trimmed.length > 0 && key !== undefined) {
-                obj[key] += ";".concat(trimmed);
-            }
-        }
-        else {
-            key = str.slice(0, n).trim();
-            obj[key] = str.slice(n + 1).trim();
-        }
-    }
-    return obj;
-}
-//# sourceMappingURL=css.js.map
-
-/***/ }),
-
-/***/ 5954:
-/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
-
-"use strict";
-
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.serializeArray = exports.serialize = void 0;
-var utils_js_1 = __nccwpck_require__(1183);
-/*
- * https://github.com/jquery/jquery/blob/2.1.3/src/manipulation/var/rcheckableType.js
- * https://github.com/jquery/jquery/blob/2.1.3/src/serialize.js
- */
-var submittableSelector = 'input,select,textarea,keygen';
-var r20 = /%20/g;
-var rCRLF = /\r?\n/g;
-/**
- * Encode a set of form elements as a string for submission.
- *
- * @category Forms
- * @example
- *
- * ```js
- * $('<form><input name="foo" value="bar" /></form>').serialize();
- * //=> 'foo=bar'
- * ```
- *
- * @returns The serialized form.
- * @see {@link https://api.jquery.com/serialize/}
- */
-function serialize() {
-    // Convert form elements into name/value objects
-    var arr = this.serializeArray();
-    // Serialize each element into a key/value string
-    var retArr = arr.map(function (data) {
-        return "".concat(encodeURIComponent(data.name), "=").concat(encodeURIComponent(data.value));
-    });
-    // Return the resulting serialization
-    return retArr.join('&').replace(r20, '+');
-}
-exports.serialize = serialize;
-/**
- * Encode a set of form elements as an array of names and values.
- *
- * @category Forms
- * @example
- *
- * ```js
- * $('<form><input name="foo" value="bar" /></form>').serializeArray();
- * //=> [ { name: 'foo', value: 'bar' } ]
- * ```
- *
- * @returns The serialized form.
- * @see {@link https://api.jquery.com/serializeArray/}
- */
-function serializeArray() {
-    var _this = this;
-    // Resolve all form elements from either forms or collections of form elements
-    return this.map(function (_, elem) {
-        var $elem = _this._make(elem);
-        if ((0, utils_js_1.isTag)(elem) && elem.name === 'form') {
-            return $elem.find(submittableSelector).toArray();
-        }
-        return $elem.filter(submittableSelector).toArray();
-    })
-        .filter(
-    // Verify elements have a name (`attr.name`) and are not disabled (`:enabled`)
-    '[name!=""]:enabled' +
-        // And cannot be clicked (`[type=submit]`) or are used in `x-www-form-urlencoded` (`[type=file]`)
-        ':not(:submit, :button, :image, :reset, :file)' +
-        // And are either checked/don't have a checkable state
-        ':matches([checked], :not(:checkbox, :radio))'
-    // Convert each of the elements to its value(s)
-    )
-        .map(function (_, elem) {
-        var _a;
-        var $elem = _this._make(elem);
-        var name = $elem.attr('name'); // We have filtered for elements with a name before.
-        // If there is no value set (e.g. `undefined`, `null`), then default value to empty
-        var value = (_a = $elem.val()) !== null && _a !== void 0 ? _a : '';
-        // If we have an array of values (e.g. `<select multiple>`), return an array of key/value pairs
-        if (Array.isArray(value)) {
-            return value.map(function (val) {
-                /*
-                 * We trim replace any line endings (e.g. `\r` or `\r\n` with `\r\n`) to guarantee consistency across platforms
-                 * These can occur inside of `<textarea>'s`
-                 */
-                return ({ name: name, value: val.replace(rCRLF, '\r\n') });
-            });
-        }
-        // Otherwise (e.g. `<input type="text">`, return only one key/value pair
-        return { name: name, value: value.replace(rCRLF, '\r\n') };
-    })
-        .toArray();
-}
-exports.serializeArray = serializeArray;
-//# sourceMappingURL=forms.js.map
-
-/***/ }),
-
-/***/ 8196:
-/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
-
-"use strict";
-
-/**
- * Methods for modifying the DOM structure.
- *
- * @module cheerio/manipulation
- */
-var __spreadArray = (this && this.__spreadArray) || function (to, from, pack) {
-    if (pack || arguments.length === 2) for (var i = 0, l = from.length, ar; i < l; i++) {
-        if (ar || !(i in from)) {
-            if (!ar) ar = Array.prototype.slice.call(from, 0, i);
-            ar[i] = from[i];
-        }
-    }
-    return to.concat(ar || Array.prototype.slice.call(from));
-};
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.clone = exports.text = exports.toString = exports.html = exports.empty = exports.replaceWith = exports.remove = exports.insertBefore = exports.before = exports.insertAfter = exports.after = exports.wrapAll = exports.unwrap = exports.wrapInner = exports.wrap = exports.prepend = exports.append = exports.prependTo = exports.appendTo = exports._makeDomArray = void 0;
-var domhandler_1 = __nccwpck_require__(4038);
-var parse_js_1 = __nccwpck_require__(9024);
-var static_js_1 = __nccwpck_require__(2);
-var utils_js_1 = __nccwpck_require__(1183);
-var domutils_1 = __nccwpck_require__(1754);
-/**
- * Create an array of nodes, recursing into arrays and parsing strings if necessary.
- *
- * @private
- * @category Manipulation
- * @param elem - Elements to make an array of.
- * @param clone - Optionally clone nodes.
- * @returns The array of nodes.
- */
-function _makeDomArray(elem, clone) {
-    var _this = this;
-    if (elem == null) {
-        return [];
-    }
-    if ((0, utils_js_1.isCheerio)(elem)) {
-        return clone ? (0, utils_js_1.cloneDom)(elem.get()) : elem.get();
-    }
-    if (Array.isArray(elem)) {
-        return elem.reduce(function (newElems, el) { return newElems.concat(_this._makeDomArray(el, clone)); }, []);
-    }
-    if (typeof elem === 'string') {
-        return this._parse(elem, this.options, false, null).children;
-    }
-    return clone ? (0, utils_js_1.cloneDom)([elem]) : [elem];
-}
-exports._makeDomArray = _makeDomArray;
-function _insert(concatenator) {
-    return function () {
-        var _this = this;
-        var elems = [];
-        for (var _i = 0; _i < arguments.length; _i++) {
-            elems[_i] = arguments[_i];
-        }
-        var lastIdx = this.length - 1;
-        return (0, utils_js_1.domEach)(this, function (el, i) {
-            if (!(0, domhandler_1.hasChildren)(el))
-                return;
-            var domSrc = typeof elems[0] === 'function'
-                ? elems[0].call(el, i, _this._render(el.children))
-                : elems;
-            var dom = _this._makeDomArray(domSrc, i < lastIdx);
-            concatenator(dom, el.children, el);
-        });
-    };
-}
-/**
- * Modify an array in-place, removing some number of elements and adding new
- * elements directly following them.
- *
- * @private
- * @category Manipulation
- * @param array - Target array to splice.
- * @param spliceIdx - Index at which to begin changing the array.
- * @param spliceCount - Number of elements to remove from the array.
- * @param newElems - Elements to insert into the array.
- * @param parent - The parent of the node.
- * @returns The spliced array.
- */
-function uniqueSplice(array, spliceIdx, spliceCount, newElems, parent) {
-    var _a, _b;
-    var spliceArgs = __spreadArray([
-        spliceIdx,
-        spliceCount
-    ], newElems, true);
-    var prev = spliceIdx === 0 ? null : array[spliceIdx - 1];
-    var next = spliceIdx + spliceCount >= array.length
-        ? null
-        : array[spliceIdx + spliceCount];
-    /*
-     * Before splicing in new elements, ensure they do not already appear in the
-     * current array.
-     */
-    for (var idx = 0; idx < newElems.length; ++idx) {
-        var node = newElems[idx];
-        var oldParent = node.parent;
-        if (oldParent) {
-            var oldSiblings = oldParent.children;
-            var prevIdx = oldSiblings.indexOf(node);
-            if (prevIdx > -1) {
-                oldParent.children.splice(prevIdx, 1);
-                if (parent === oldParent && spliceIdx > prevIdx) {
-                    spliceArgs[0]--;
-                }
-            }
-        }
-        node.parent = parent;
-        if (node.prev) {
-            node.prev.next = (_a = node.next) !== null && _a !== void 0 ? _a : null;
-        }
-        if (node.next) {
-            node.next.prev = (_b = node.prev) !== null && _b !== void 0 ? _b : null;
-        }
-        node.prev = idx === 0 ? prev : newElems[idx - 1];
-        node.next = idx === newElems.length - 1 ? next : newElems[idx + 1];
-    }
-    if (prev) {
-        prev.next = newElems[0];
-    }
-    if (next) {
-        next.prev = newElems[newElems.length - 1];
-    }
-    return array.splice.apply(array, spliceArgs);
-}
-/**
- * Insert every element in the set of matched elements to the end of the target.
- *
- * @category Manipulation
- * @example
- *
- * ```js
- * $('<li class="plum">Plum</li>').appendTo('#fruits');
- * $.html();
- * //=>  <ul id="fruits">
- * //      <li class="apple">Apple</li>
- * //      <li class="orange">Orange</li>
- * //      <li class="pear">Pear</li>
- * //      <li class="plum">Plum</li>
- * //    </ul>
- * ```
- *
- * @param target - Element to append elements to.
- * @returns The instance itself.
- * @see {@link https://api.jquery.com/appendTo/}
- */
-function appendTo(target) {
-    var appendTarget = (0, utils_js_1.isCheerio)(target) ? target : this._make(target);
-    appendTarget.append(this);
-    return this;
-}
-exports.appendTo = appendTo;
-/**
- * Insert every element in the set of matched elements to the beginning of the target.
- *
- * @category Manipulation
- * @example
- *
- * ```js
- * $('<li class="plum">Plum</li>').prependTo('#fruits');
- * $.html();
- * //=>  <ul id="fruits">
- * //      <li class="plum">Plum</li>
- * //      <li class="apple">Apple</li>
- * //      <li class="orange">Orange</li>
- * //      <li class="pear">Pear</li>
- * //    </ul>
- * ```
- *
- * @param target - Element to prepend elements to.
- * @returns The instance itself.
- * @see {@link https://api.jquery.com/prependTo/}
- */
-function prependTo(target) {
-    var prependTarget = (0, utils_js_1.isCheerio)(target) ? target : this._make(target);
-    prependTarget.prepend(this);
-    return this;
-}
-exports.prependTo = prependTo;
-/**
- * Inserts content as the _last_ child of each of the selected elements.
- *
- * @category Manipulation
- * @example
- *
- * ```js
- * $('ul').append('<li class="plum">Plum</li>');
- * $.html();
- * //=>  <ul id="fruits">
- * //      <li class="apple">Apple</li>
- * //      <li class="orange">Orange</li>
- * //      <li class="pear">Pear</li>
- * //      <li class="plum">Plum</li>
- * //    </ul>
- * ```
- *
- * @see {@link https://api.jquery.com/append/}
- */
-exports.append = _insert(function (dom, children, parent) {
-    uniqueSplice(children, children.length, 0, dom, parent);
-});
-/**
- * Inserts content as the _first_ child of each of the selected elements.
- *
- * @category Manipulation
- * @example
- *
- * ```js
- * $('ul').prepend('<li class="plum">Plum</li>');
- * $.html();
- * //=>  <ul id="fruits">
- * //      <li class="plum">Plum</li>
- * //      <li class="apple">Apple</li>
- * //      <li class="orange">Orange</li>
- * //      <li class="pear">Pear</li>
- * //    </ul>
- * ```
- *
- * @see {@link https://api.jquery.com/prepend/}
- */
-exports.prepend = _insert(function (dom, children, parent) {
-    uniqueSplice(children, 0, 0, dom, parent);
-});
-function _wrap(insert) {
-    return function (wrapper) {
-        var lastIdx = this.length - 1;
-        var lastParent = this.parents().last();
-        for (var i = 0; i < this.length; i++) {
-            var el = this[i];
-            var wrap_1 = typeof wrapper === 'function'
-                ? wrapper.call(el, i, el)
-                : typeof wrapper === 'string' && !(0, utils_js_1.isHtml)(wrapper)
-                    ? lastParent.find(wrapper).clone()
-                    : wrapper;
-            var wrapperDom = this._makeDomArray(wrap_1, i < lastIdx)[0];
-            if (!wrapperDom || !(0, domhandler_1.hasChildren)(wrapperDom))
-                continue;
-            var elInsertLocation = wrapperDom;
-            /*
-             * Find the deepest child. Only consider the first tag child of each node
-             * (ignore text); stop if no children are found.
-             */
-            var j = 0;
-            while (j < elInsertLocation.children.length) {
-                var child = elInsertLocation.children[j];
-                if ((0, utils_js_1.isTag)(child)) {
-                    elInsertLocation = child;
-                    j = 0;
-                }
-                else {
-                    j++;
-                }
-            }
-            insert(el, elInsertLocation, [wrapperDom]);
-        }
-        return this;
-    };
-}
-/**
- * The .wrap() function can take any string or object that could be passed to
- * the $() factory function to specify a DOM structure. This structure may be
- * nested several levels deep, but should contain only one inmost element. A
- * copy of this structure will be wrapped around each of the elements in the set
- * of matched elements. This method returns the original set of elements for
- * chaining purposes.
- *
- * @category Manipulation
- * @example
- *
- * ```js
- * const redFruit = $('<div class="red-fruit"></div>');
- * $('.apple').wrap(redFruit);
- *
- * //=> <ul id="fruits">
- * //     <div class="red-fruit">
- * //      <li class="apple">Apple</li>
- * //     </div>
- * //     <li class="orange">Orange</li>
- * //     <li class="plum">Plum</li>
- * //   </ul>
- *
- * const healthy = $('<div class="healthy"></div>');
- * $('li').wrap(healthy);
- *
- * //=> <ul id="fruits">
- * //     <div class="healthy">
- * //       <li class="apple">Apple</li>
- * //     </div>
- * //     <div class="healthy">
- * //       <li class="orange">Orange</li>
- * //     </div>
- * //     <div class="healthy">
- * //        <li class="plum">Plum</li>
- * //     </div>
- * //   </ul>
- * ```
- *
- * @param wrapper - The DOM structure to wrap around each element in the selection.
- * @see {@link https://api.jquery.com/wrap/}
- */
-exports.wrap = _wrap(function (el, elInsertLocation, wrapperDom) {
-    var parent = el.parent;
-    if (!parent)
-        return;
-    var siblings = parent.children;
-    var index = siblings.indexOf(el);
-    (0, parse_js_1.update)([el], elInsertLocation);
-    /*
-     * The previous operation removed the current element from the `siblings`
-     * array, so the `dom` array can be inserted without removing any
-     * additional elements.
-     */
-    uniqueSplice(siblings, index, 0, wrapperDom, parent);
-});
-/**
- * The .wrapInner() function can take any string or object that could be passed
- * to the $() factory function to specify a DOM structure. This structure may be
- * nested several levels deep, but should contain only one inmost element. The
- * structure will be wrapped around the content of each of the elements in the
- * set of matched elements.
- *
- * @category Manipulation
- * @example
- *
- * ```js
- * const redFruit = $('<div class="red-fruit"></div>');
- * $('.apple').wrapInner(redFruit);
- *
- * //=> <ul id="fruits">
- * //     <li class="apple">
- * //       <div class="red-fruit">Apple</div>
- * //     </li>
- * //     <li class="orange">Orange</li>
- * //     <li class="pear">Pear</li>
- * //   </ul>
- *
- * const healthy = $('<div class="healthy"></div>');
- * $('li').wrapInner(healthy);
- *
- * //=> <ul id="fruits">
- * //     <li class="apple">
- * //       <div class="healthy">Apple</div>
- * //     </li>
- * //     <li class="orange">
- * //       <div class="healthy">Orange</div>
- * //     </li>
- * //     <li class="pear">
- * //       <div class="healthy">Pear</div>
- * //     </li>
- * //   </ul>
- * ```
- *
- * @param wrapper - The DOM structure to wrap around the content of each element
- *   in the selection.
- * @returns The instance itself, for chaining.
- * @see {@link https://api.jquery.com/wrapInner/}
- */
-exports.wrapInner = _wrap(function (el, elInsertLocation, wrapperDom) {
-    if (!(0, domhandler_1.hasChildren)(el))
-        return;
-    (0, parse_js_1.update)(el.children, elInsertLocation);
-    (0, parse_js_1.update)(wrapperDom, el);
-});
-/**
- * The .unwrap() function, removes the parents of the set of matched elements
- * from the DOM, leaving the matched elements in their place.
- *
- * @category Manipulation
- * @example <caption>without selector</caption>
- *
- * ```js
- * const $ = cheerio.load(
- *   '<div id=test>\n  <div><p>Hello</p></div>\n  <div><p>World</p></div>\n</div>'
- * );
- * $('#test p').unwrap();
- *
- * //=> <div id=test>
- * //     <p>Hello</p>
- * //     <p>World</p>
- * //   </div>
- * ```
- *
- * @example <caption>with selector</caption>
- *
- * ```js
- * const $ = cheerio.load(
- *   '<div id=test>\n  <p>Hello</p>\n  <b><p>World</p></b>\n</div>'
- * );
- * $('#test p').unwrap('b');
- *
- * //=> <div id=test>
- * //     <p>Hello</p>
- * //     <p>World</p>
- * //   </div>
- * ```
- *
- * @param selector - A selector to check the parent element against. If an
- *   element's parent does not match the selector, the element won't be unwrapped.
- * @returns The instance itself, for chaining.
- * @see {@link https://api.jquery.com/unwrap/}
- */
-function unwrap(selector) {
-    var _this = this;
-    this.parent(selector)
-        .not('body')
-        .each(function (_, el) {
-        _this._make(el).replaceWith(el.children);
-    });
-    return this;
-}
-exports.unwrap = unwrap;
-/**
- * The .wrapAll() function can take any string or object that could be passed to
- * the $() function to specify a DOM structure. This structure may be nested
- * several levels deep, but should contain only one inmost element. The
- * structure will be wrapped around all of the elements in the set of matched
- * elements, as a single group.
- *
- * @category Manipulation
- * @example <caption>With markup passed to `wrapAll`</caption>
- *
- * ```js
- * const $ = cheerio.load(
- *   '<div class="container"><div class="inner">First</div><div class="inner">Second</div></div>'
- * );
- * $('.inner').wrapAll("<div class='new'></div>");
- *
- * //=> <div class="container">
- * //     <div class='new'>
- * //       <div class="inner">First</div>
- * //       <div class="inner">Second</div>
- * //     </div>
- * //   </div>
- * ```
- *
- * @example <caption>With an existing cheerio instance</caption>
- *
- * ```js
- * const $ = cheerio.load(
- *   '<span>Span 1</span><strong>Strong</strong><span>Span 2</span>'
- * );
- * const wrap = $('<div><p><em><b></b></em></p></div>');
- * $('span').wrapAll(wrap);
- *
- * //=> <div>
- * //     <p>
- * //       <em>
- * //         <b>
- * //           <span>Span 1</span>
- * //           <span>Span 2</span>
- * //         </b>
- * //       </em>
- * //     </p>
- * //   </div>
- * //   <strong>Strong</strong>
- * ```
- *
- * @param wrapper - The DOM structure to wrap around all matched elements in the
- *   selection.
- * @returns The instance itself.
- * @see {@link https://api.jquery.com/wrapAll/}
- */
-function wrapAll(wrapper) {
-    var el = this[0];
-    if (el) {
-        var wrap_2 = this._make(typeof wrapper === 'function' ? wrapper.call(el, 0, el) : wrapper).insertBefore(el);
-        // If html is given as wrapper, wrap may contain text elements
-        var elInsertLocation = void 0;
-        for (var i = 0; i < wrap_2.length; i++) {
-            if (wrap_2[i].type === 'tag')
-                elInsertLocation = wrap_2[i];
-        }
-        var j = 0;
-        /*
-         * Find the deepest child. Only consider the first tag child of each node
-         * (ignore text); stop if no children are found.
-         */
-        while (elInsertLocation && j < elInsertLocation.children.length) {
-            var child = elInsertLocation.children[j];
-            if (child.type === 'tag') {
-                elInsertLocation = child;
-                j = 0;
-            }
-            else {
-                j++;
-            }
-        }
-        if (elInsertLocation)
-            this._make(elInsertLocation).append(this);
-    }
-    return this;
-}
-exports.wrapAll = wrapAll;
-/* eslint-disable jsdoc/check-param-names*/
-/**
- * Insert content next to each element in the set of matched elements.
- *
- * @category Manipulation
- * @example
- *
- * ```js
- * $('.apple').after('<li class="plum">Plum</li>');
- * $.html();
- * //=>  <ul id="fruits">
- * //      <li class="apple">Apple</li>
- * //      <li class="plum">Plum</li>
- * //      <li class="orange">Orange</li>
- * //      <li class="pear">Pear</li>
- * //    </ul>
- * ```
- *
- * @param content - HTML string, DOM element, array of DOM elements or Cheerio
- *   to insert after each element in the set of matched elements.
- * @returns The instance itself.
- * @see {@link https://api.jquery.com/after/}
- */
-function after() {
-    var _this = this;
-    var elems = [];
-    for (var _i = 0; _i < arguments.length; _i++) {
-        elems[_i] = arguments[_i];
-    }
-    var lastIdx = this.length - 1;
-    return (0, utils_js_1.domEach)(this, function (el, i) {
-        var parent = el.parent;
-        if (!(0, domhandler_1.hasChildren)(el) || !parent) {
-            return;
-        }
-        var siblings = parent.children;
-        var index = siblings.indexOf(el);
-        // If not found, move on
-        /* istanbul ignore next */
-        if (index < 0)
-            return;
-        var domSrc = typeof elems[0] === 'function'
-            ? elems[0].call(el, i, _this._render(el.children))
-            : elems;
-        var dom = _this._makeDomArray(domSrc, i < lastIdx);
-        // Add element after `this` element
-        uniqueSplice(siblings, index + 1, 0, dom, parent);
-    });
-}
-exports.after = after;
-/* eslint-enable jsdoc/check-param-names*/
-/**
- * Insert every element in the set of matched elements after the target.
- *
- * @category Manipulation
- * @example
- *
- * ```js
- * $('<li class="plum">Plum</li>').insertAfter('.apple');
- * $.html();
- * //=>  <ul id="fruits">
- * //      <li class="apple">Apple</li>
- * //      <li class="plum">Plum</li>
- * //      <li class="orange">Orange</li>
- * //      <li class="pear">Pear</li>
- * //    </ul>
- * ```
- *
- * @param target - Element to insert elements after.
- * @returns The set of newly inserted elements.
- * @see {@link https://api.jquery.com/insertAfter/}
- */
-function insertAfter(target) {
-    var _this = this;
-    if (typeof target === 'string') {
-        target = this._make(target);
-    }
-    this.remove();
-    var clones = [];
-    this._makeDomArray(target).forEach(function (el) {
-        var clonedSelf = _this.clone().toArray();
-        var parent = el.parent;
-        if (!parent) {
-            return;
-        }
-        var siblings = parent.children;
-        var index = siblings.indexOf(el);
-        // If not found, move on
-        /* istanbul ignore next */
-        if (index < 0)
-            return;
-        // Add cloned `this` element(s) after target element
-        uniqueSplice(siblings, index + 1, 0, clonedSelf, parent);
-        clones.push.apply(clones, clonedSelf);
-    });
-    return this._make(clones);
-}
-exports.insertAfter = insertAfter;
-/* eslint-disable jsdoc/check-param-names*/
-/**
- * Insert content previous to each element in the set of matched elements.
- *
- * @category Manipulation
- * @example
- *
- * ```js
- * $('.apple').before('<li class="plum">Plum</li>');
- * $.html();
- * //=>  <ul id="fruits">
- * //      <li class="plum">Plum</li>
- * //      <li class="apple">Apple</li>
- * //      <li class="orange">Orange</li>
- * //      <li class="pear">Pear</li>
- * //    </ul>
- * ```
- *
- * @param content - HTML string, DOM element, array of DOM elements or Cheerio
- *   to insert before each element in the set of matched elements.
- * @returns The instance itself.
- * @see {@link https://api.jquery.com/before/}
- */
-function before() {
-    var _this = this;
-    var elems = [];
-    for (var _i = 0; _i < arguments.length; _i++) {
-        elems[_i] = arguments[_i];
-    }
-    var lastIdx = this.length - 1;
-    return (0, utils_js_1.domEach)(this, function (el, i) {
-        var parent = el.parent;
-        if (!(0, domhandler_1.hasChildren)(el) || !parent) {
-            return;
-        }
-        var siblings = parent.children;
-        var index = siblings.indexOf(el);
-        // If not found, move on
-        /* istanbul ignore next */
-        if (index < 0)
-            return;
-        var domSrc = typeof elems[0] === 'function'
-            ? elems[0].call(el, i, _this._render(el.children))
-            : elems;
-        var dom = _this._makeDomArray(domSrc, i < lastIdx);
-        // Add element before `el` element
-        uniqueSplice(siblings, index, 0, dom, parent);
-    });
-}
-exports.before = before;
-/* eslint-enable jsdoc/check-param-names*/
-/**
- * Insert every element in the set of matched elements before the target.
- *
- * @category Manipulation
- * @example
- *
- * ```js
- * $('<li class="plum">Plum</li>').insertBefore('.apple');
- * $.html();
- * //=>  <ul id="fruits">
- * //      <li class="plum">Plum</li>
- * //      <li class="apple">Apple</li>
- * //      <li class="orange">Orange</li>
- * //      <li class="pear">Pear</li>
- * //    </ul>
- * ```
- *
- * @param target - Element to insert elements before.
- * @returns The set of newly inserted elements.
- * @see {@link https://api.jquery.com/insertBefore/}
- */
-function insertBefore(target) {
-    var _this = this;
-    var targetArr = this._make(target);
-    this.remove();
-    var clones = [];
-    (0, utils_js_1.domEach)(targetArr, function (el) {
-        var clonedSelf = _this.clone().toArray();
-        var parent = el.parent;
-        if (!parent) {
-            return;
-        }
-        var siblings = parent.children;
-        var index = siblings.indexOf(el);
-        // If not found, move on
-        /* istanbul ignore next */
-        if (index < 0)
-            return;
-        // Add cloned `this` element(s) after target element
-        uniqueSplice(siblings, index, 0, clonedSelf, parent);
-        clones.push.apply(clones, clonedSelf);
-    });
-    return this._make(clones);
-}
-exports.insertBefore = insertBefore;
-/**
- * Removes the set of matched elements from the DOM and all their children.
- * `selector` filters the set of matched elements to be removed.
- *
- * @category Manipulation
- * @example
- *
- * ```js
- * $('.pear').remove();
- * $.html();
- * //=>  <ul id="fruits">
- * //      <li class="apple">Apple</li>
- * //      <li class="orange">Orange</li>
- * //    </ul>
- * ```
- *
- * @param selector - Optional selector for elements to remove.
- * @returns The instance itself.
- * @see {@link https://api.jquery.com/remove/}
- */
-function remove(selector) {
-    // Filter if we have selector
-    var elems = selector ? this.filter(selector) : this;
-    (0, utils_js_1.domEach)(elems, function (el) {
-        (0, domutils_1.removeElement)(el);
-        el.prev = el.next = el.parent = null;
-    });
-    return this;
-}
-exports.remove = remove;
-/**
- * Replaces matched elements with `content`.
- *
- * @category Manipulation
- * @example
- *
- * ```js
- * const plum = $('<li class="plum">Plum</li>');
- * $('.pear').replaceWith(plum);
- * $.html();
- * //=> <ul id="fruits">
- * //     <li class="apple">Apple</li>
- * //     <li class="orange">Orange</li>
- * //     <li class="plum">Plum</li>
- * //   </ul>
- * ```
- *
- * @param content - Replacement for matched elements.
- * @returns The instance itself.
- * @see {@link https://api.jquery.com/replaceWith/}
- */
-function replaceWith(content) {
-    var _this = this;
-    return (0, utils_js_1.domEach)(this, function (el, i) {
-        var parent = el.parent;
-        if (!parent) {
-            return;
-        }
-        var siblings = parent.children;
-        var cont = typeof content === 'function' ? content.call(el, i, el) : content;
-        var dom = _this._makeDomArray(cont);
-        /*
-         * In the case that `dom` contains nodes that already exist in other
-         * structures, ensure those nodes are properly removed.
-         */
-        (0, parse_js_1.update)(dom, null);
-        var index = siblings.indexOf(el);
-        // Completely remove old element
-        uniqueSplice(siblings, index, 1, dom, parent);
-        if (!dom.includes(el)) {
-            el.parent = el.prev = el.next = null;
-        }
-    });
-}
-exports.replaceWith = replaceWith;
-/**
- * Empties an element, removing all its children.
- *
- * @category Manipulation
- * @example
- *
- * ```js
- * $('ul').empty();
- * $.html();
- * //=>  <ul id="fruits"></ul>
- * ```
- *
- * @returns The instance itself.
- * @see {@link https://api.jquery.com/empty/}
- */
-function empty() {
-    return (0, utils_js_1.domEach)(this, function (el) {
-        if (!(0, domhandler_1.hasChildren)(el))
-            return;
-        el.children.forEach(function (child) {
-            child.next = child.prev = child.parent = null;
-        });
-        el.children.length = 0;
-    });
-}
-exports.empty = empty;
-function html(str) {
-    var _this = this;
-    if (str === undefined) {
-        var el = this[0];
-        if (!el || !(0, domhandler_1.hasChildren)(el))
-            return null;
-        return this._render(el.children);
-    }
-    return (0, utils_js_1.domEach)(this, function (el) {
-        if (!(0, domhandler_1.hasChildren)(el))
-            return;
-        el.children.forEach(function (child) {
-            child.next = child.prev = child.parent = null;
-        });
-        var content = (0, utils_js_1.isCheerio)(str)
-            ? str.toArray()
-            : _this._parse("".concat(str), _this.options, false, el).children;
-        (0, parse_js_1.update)(content, el);
-    });
-}
-exports.html = html;
-/**
- * Turns the collection to a string. Alias for `.html()`.
- *
- * @category Manipulation
- * @returns The rendered document.
- */
-function toString() {
-    return this._render(this);
-}
-exports.toString = toString;
-function text(str) {
-    var _this = this;
-    // If `str` is undefined, act as a "getter"
-    if (str === undefined) {
-        return (0, static_js_1.text)(this);
-    }
-    if (typeof str === 'function') {
-        // Function support
-        return (0, utils_js_1.domEach)(this, function (el, i) {
-            return _this._make(el).text(str.call(el, i, (0, static_js_1.text)([el])));
-        });
-    }
-    // Append text node to each selected elements
-    return (0, utils_js_1.domEach)(this, function (el) {
-        if (!(0, domhandler_1.hasChildren)(el))
-            return;
-        el.children.forEach(function (child) {
-            child.next = child.prev = child.parent = null;
-        });
-        var textNode = new domhandler_1.Text("".concat(str));
-        (0, parse_js_1.update)(textNode, el);
-    });
-}
-exports.text = text;
-/**
- * Clone the cheerio object.
- *
- * @category Manipulation
- * @example
- *
- * ```js
- * const moreFruit = $('#fruits').clone();
- * ```
- *
- * @returns The cloned object.
- * @see {@link https://api.jquery.com/clone/}
- */
-function clone() {
-    return this._make((0, utils_js_1.cloneDom)(this.get()));
-}
-exports.clone = clone;
-//# sourceMappingURL=manipulation.js.map
-
-/***/ }),
-
-/***/ 6563:
-/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
-
-"use strict";
-
-/**
- * Methods for traversing the DOM structure.
- *
- * @module cheerio/traversing
- */
-var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    var desc = Object.getOwnPropertyDescriptor(m, k);
-    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
-      desc = { enumerable: true, get: function() { return m[k]; } };
-    }
-    Object.defineProperty(o, k2, desc);
-}) : (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    o[k2] = m[k];
-}));
-var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
-    Object.defineProperty(o, "default", { enumerable: true, value: v });
-}) : function(o, v) {
-    o["default"] = v;
-});
-var __importStar = (this && this.__importStar) || function (mod) {
-    if (mod && mod.__esModule) return mod;
-    var result = {};
-    if (mod != null) for (var k in mod) if (k !== "default" && Object.prototype.hasOwnProperty.call(mod, k)) __createBinding(result, mod, k);
-    __setModuleDefault(result, mod);
-    return result;
-};
-var __spreadArray = (this && this.__spreadArray) || function (to, from, pack) {
-    if (pack || arguments.length === 2) for (var i = 0, l = from.length, ar; i < l; i++) {
-        if (ar || !(i in from)) {
-            if (!ar) ar = Array.prototype.slice.call(from, 0, i);
-            ar[i] = from[i];
-        }
-    }
-    return to.concat(ar || Array.prototype.slice.call(from));
-};
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.addBack = exports.add = exports.end = exports.slice = exports.index = exports.toArray = exports.get = exports.eq = exports.last = exports.first = exports.has = exports.not = exports.is = exports.filterArray = exports.filter = exports.map = exports.each = exports.contents = exports.children = exports.siblings = exports.prevUntil = exports.prevAll = exports.prev = exports.nextUntil = exports.nextAll = exports.next = exports.closest = exports.parentsUntil = exports.parents = exports.parent = exports.find = void 0;
-var domhandler_1 = __nccwpck_require__(4038);
-var select = __importStar(__nccwpck_require__(5409));
-var utils_js_1 = __nccwpck_require__(1183);
-var static_js_1 = __nccwpck_require__(2);
-var domutils_1 = __nccwpck_require__(1754);
-var reSiblingSelector = /^\s*[~+]/;
-/**
- * Get the descendants of each element in the current set of matched elements,
- * filtered by a selector, jQuery object, or element.
- *
- * @category Traversing
- * @example
- *
- * ```js
- * $('#fruits').find('li').length;
- * //=> 3
- * $('#fruits').find($('.apple')).length;
- * //=> 1
- * ```
- *
- * @param selectorOrHaystack - Element to look for.
- * @returns The found elements.
- * @see {@link https://api.jquery.com/find/}
- */
-function find(selectorOrHaystack) {
-    var _a;
-    if (!selectorOrHaystack) {
-        return this._make([]);
-    }
-    var context = this.toArray();
-    if (typeof selectorOrHaystack !== 'string') {
-        var haystack = (0, utils_js_1.isCheerio)(selectorOrHaystack)
-            ? selectorOrHaystack.toArray()
-            : [selectorOrHaystack];
-        return this._make(haystack.filter(function (elem) { return context.some(function (node) { return (0, static_js_1.contains)(node, elem); }); }));
-    }
-    var elems = reSiblingSelector.test(selectorOrHaystack)
-        ? context
-        : this.children().toArray();
-    var options = {
-        context: context,
-        root: (_a = this._root) === null || _a === void 0 ? void 0 : _a[0],
-        // Pass options that are recognized by `cheerio-select`
-        xmlMode: this.options.xmlMode,
-        lowerCaseTags: this.options.lowerCaseTags,
-        lowerCaseAttributeNames: this.options.lowerCaseAttributeNames,
-        pseudos: this.options.pseudos,
-        quirksMode: this.options.quirksMode,
-    };
-    return this._make(select.select(selectorOrHaystack, elems, options));
-}
-exports.find = find;
-/**
- * Creates a matcher, using a particular mapping function. Matchers provide a
- * function that finds elements using a generating function, supporting filtering.
- *
- * @private
- * @param matchMap - Mapping function.
- * @returns - Function for wrapping generating functions.
- */
-function _getMatcher(matchMap) {
-    return function (fn) {
-        var postFns = [];
-        for (var _i = 1; _i < arguments.length; _i++) {
-            postFns[_i - 1] = arguments[_i];
-        }
-        return function (selector) {
-            var _a;
-            var matched = matchMap(fn, this);
-            if (selector) {
-                matched = filterArray(matched, selector, this.options.xmlMode, (_a = this._root) === null || _a === void 0 ? void 0 : _a[0]);
-            }
-            return this._make(
-            // Post processing is only necessary if there is more than one element.
-            this.length > 1 && matched.length > 1
-                ? postFns.reduce(function (elems, fn) { return fn(elems); }, matched)
-                : matched);
-        };
-    };
-}
-/** Matcher that adds multiple elements for each entry in the input. */
-var _matcher = _getMatcher(function (fn, elems) {
-    var _a;
-    var ret = [];
-    for (var i = 0; i < elems.length; i++) {
-        var value = fn(elems[i]);
-        ret.push(value);
-    }
-    return (_a = new Array()).concat.apply(_a, ret);
-});
-/** Matcher that adds at most one element for each entry in the input. */
-var _singleMatcher = _getMatcher(function (fn, elems) {
-    var ret = [];
-    for (var i = 0; i < elems.length; i++) {
-        var value = fn(elems[i]);
-        if (value !== null) {
-            ret.push(value);
-        }
-    }
-    return ret;
-});
-/**
- * Matcher that supports traversing until a condition is met.
- *
- * @returns A function usable for `*Until` methods.
- */
-function _matchUntil(nextElem) {
-    var postFns = [];
-    for (var _i = 1; _i < arguments.length; _i++) {
-        postFns[_i - 1] = arguments[_i];
-    }
-    // We use a variable here that is used from within the matcher.
-    var matches = null;
-    var innerMatcher = _getMatcher(function (nextElem, elems) {
-        var matched = [];
-        (0, utils_js_1.domEach)(elems, function (elem) {
-            for (var next_1; (next_1 = nextElem(elem)); elem = next_1) {
-                // FIXME: `matched` might contain duplicates here and the index is too large.
-                if (matches === null || matches === void 0 ? void 0 : matches(next_1, matched.length))
-                    break;
-                matched.push(next_1);
-            }
-        });
-        return matched;
-    }).apply(void 0, __spreadArray([nextElem], postFns, false));
-    return function (selector, filterSelector) {
-        var _this = this;
-        // Override `matches` variable with the new target.
-        matches =
-            typeof selector === 'string'
-                ? function (elem) { return select.is(elem, selector, _this.options); }
-                : selector
-                    ? getFilterFn(selector)
-                    : null;
-        var ret = innerMatcher.call(this, filterSelector);
-        // Set `matches` to `null`, so we don't waste memory.
-        matches = null;
-        return ret;
-    };
-}
-function _removeDuplicates(elems) {
-    return Array.from(new Set(elems));
-}
-/**
- * Get the parent of each element in the current set of matched elements,
- * optionally filtered by a selector.
- *
- * @category Traversing
- * @example
- *
- * ```js
- * $('.pear').parent().attr('id');
- * //=> fruits
- * ```
- *
- * @param selector - If specified filter for parent.
- * @returns The parents.
- * @see {@link https://api.jquery.com/parent/}
- */
-exports.parent = _singleMatcher(function (_a) {
-    var parent = _a.parent;
-    return (parent && !(0, domhandler_1.isDocument)(parent) ? parent : null);
-}, _removeDuplicates);
-/**
- * Get a set of parents filtered by `selector` of each element in the current
- * set of match elements.
- *
- * @category Traversing
- * @example
- *
- * ```js
- * $('.orange').parents().length;
- * //=> 2
- * $('.orange').parents('#fruits').length;
- * //=> 1
- * ```
- *
- * @param selector - If specified filter for parents.
- * @returns The parents.
- * @see {@link https://api.jquery.com/parents/}
- */
-exports.parents = _matcher(function (elem) {
-    var matched = [];
-    while (elem.parent && !(0, domhandler_1.isDocument)(elem.parent)) {
-        matched.push(elem.parent);
-        elem = elem.parent;
-    }
-    return matched;
-}, domutils_1.uniqueSort, function (elems) { return elems.reverse(); });
-/**
- * Get the ancestors of each element in the current set of matched elements, up
- * to but not including the element matched by the selector, DOM node, or cheerio object.
- *
- * @category Traversing
- * @example
- *
- * ```js
- * $('.orange').parentsUntil('#food').length;
- * //=> 1
- * ```
- *
- * @param selector - Selector for element to stop at.
- * @param filterSelector - Optional filter for parents.
- * @returns The parents.
- * @see {@link https://api.jquery.com/parentsUntil/}
- */
-exports.parentsUntil = _matchUntil(function (_a) {
-    var parent = _a.parent;
-    return (parent && !(0, domhandler_1.isDocument)(parent) ? parent : null);
-}, domutils_1.uniqueSort, function (elems) { return elems.reverse(); });
-/**
- * For each element in the set, get the first element that matches the selector
- * by testing the element itself and traversing up through its ancestors in the DOM tree.
- *
- * @category Traversing
- * @example
- *
- * ```js
- * $('.orange').closest();
- * //=> []
- *
- * $('.orange').closest('.apple');
- * // => []
- *
- * $('.orange').closest('li');
- * //=> [<li class="orange">Orange</li>]
- *
- * $('.orange').closest('#fruits');
- * //=> [<ul id="fruits"> ... </ul>]
- * ```
- *
- * @param selector - Selector for the element to find.
- * @returns The closest nodes.
- * @see {@link https://api.jquery.com/closest/}
- */
-function closest(selector) {
-    var _a;
-    var set = [];
-    if (!selector) {
-        return this._make(set);
-    }
-    var selectOpts = {
-        xmlMode: this.options.xmlMode,
-        root: (_a = this._root) === null || _a === void 0 ? void 0 : _a[0],
-    };
-    var selectFn = typeof selector === 'string'
-        ? function (elem) { return select.is(elem, selector, selectOpts); }
-        : getFilterFn(selector);
-    (0, utils_js_1.domEach)(this, function (elem) {
-        while (elem && (0, utils_js_1.isTag)(elem)) {
-            if (selectFn(elem, 0)) {
-                // Do not add duplicate elements to the set
-                if (!set.includes(elem)) {
-                    set.push(elem);
-                }
-                break;
-            }
-            elem = elem.parent;
-        }
-    });
-    return this._make(set);
-}
-exports.closest = closest;
-/**
- * Gets the next sibling of the first selected element, optionally filtered by a selector.
- *
- * @category Traversing
- * @example
- *
- * ```js
- * $('.apple').next().hasClass('orange');
- * //=> true
- * ```
- *
- * @param selector - If specified filter for sibling.
- * @returns The next nodes.
- * @see {@link https://api.jquery.com/next/}
- */
-exports.next = _singleMatcher(function (elem) { return (0, domutils_1.nextElementSibling)(elem); });
-/**
- * Gets all the following siblings of the first selected element, optionally
- * filtered by a selector.
- *
- * @category Traversing
- * @example
- *
- * ```js
- * $('.apple').nextAll();
- * //=> [<li class="orange">Orange</li>, <li class="pear">Pear</li>]
- * $('.apple').nextAll('.orange');
- * //=> [<li class="orange">Orange</li>]
- * ```
- *
- * @param selector - If specified filter for siblings.
- * @returns The next nodes.
- * @see {@link https://api.jquery.com/nextAll/}
- */
-exports.nextAll = _matcher(function (elem) {
-    var matched = [];
-    while (elem.next) {
-        elem = elem.next;
-        if ((0, utils_js_1.isTag)(elem))
-            matched.push(elem);
-    }
-    return matched;
-}, _removeDuplicates);
-/**
- * Gets all the following siblings up to but not including the element matched
- * by the selector, optionally filtered by another selector.
- *
- * @category Traversing
- * @example
- *
- * ```js
- * $('.apple').nextUntil('.pear');
- * //=> [<li class="orange">Orange</li>]
- * ```
- *
- * @param selector - Selector for element to stop at.
- * @param filterSelector - If specified filter for siblings.
- * @returns The next nodes.
- * @see {@link https://api.jquery.com/nextUntil/}
- */
-exports.nextUntil = _matchUntil(function (el) { return (0, domutils_1.nextElementSibling)(el); }, _removeDuplicates);
-/**
- * Gets the previous sibling of the first selected element optionally filtered
- * by a selector.
- *
- * @category Traversing
- * @example
- *
- * ```js
- * $('.orange').prev().hasClass('apple');
- * //=> true
- * ```
- *
- * @param selector - If specified filter for siblings.
- * @returns The previous nodes.
- * @see {@link https://api.jquery.com/prev/}
- */
-exports.prev = _singleMatcher(function (elem) { return (0, domutils_1.prevElementSibling)(elem); });
-/**
- * Gets all the preceding siblings of the first selected element, optionally
- * filtered by a selector.
- *
- * @category Traversing
- * @example
- *
- * ```js
- * $('.pear').prevAll();
- * //=> [<li class="orange">Orange</li>, <li class="apple">Apple</li>]
- *
- * $('.pear').prevAll('.orange');
- * //=> [<li class="orange">Orange</li>]
- * ```
- *
- * @param selector - If specified filter for siblings.
- * @returns The previous nodes.
- * @see {@link https://api.jquery.com/prevAll/}
- */
-exports.prevAll = _matcher(function (elem) {
-    var matched = [];
-    while (elem.prev) {
-        elem = elem.prev;
-        if ((0, utils_js_1.isTag)(elem))
-            matched.push(elem);
-    }
-    return matched;
-}, _removeDuplicates);
-/**
- * Gets all the preceding siblings up to but not including the element matched
- * by the selector, optionally filtered by another selector.
- *
- * @category Traversing
- * @example
- *
- * ```js
- * $('.pear').prevUntil('.apple');
- * //=> [<li class="orange">Orange</li>]
- * ```
- *
- * @param selector - Selector for element to stop at.
- * @param filterSelector - If specified filter for siblings.
- * @returns The previous nodes.
- * @see {@link https://api.jquery.com/prevUntil/}
- */
-exports.prevUntil = _matchUntil(function (el) { return (0, domutils_1.prevElementSibling)(el); }, _removeDuplicates);
-/**
- * Get the siblings of each element (excluding the element) in the set of
- * matched elements, optionally filtered by a selector.
- *
- * @category Traversing
- * @example
- *
- * ```js
- * $('.pear').siblings().length;
- * //=> 2
- *
- * $('.pear').siblings('.orange').length;
- * //=> 1
- * ```
- *
- * @param selector - If specified filter for siblings.
- * @returns The siblings.
- * @see {@link https://api.jquery.com/siblings/}
- */
-exports.siblings = _matcher(function (elem) {
-    return (0, domutils_1.getSiblings)(elem).filter(function (el) { return (0, utils_js_1.isTag)(el) && el !== elem; });
-}, domutils_1.uniqueSort);
-/**
- * Gets the element children of each element in the set of matched elements.
- *
- * @category Traversing
- * @example
- *
- * ```js
- * $('#fruits').children().length;
- * //=> 3
- *
- * $('#fruits').children('.pear').text();
- * //=> Pear
- * ```
- *
- * @param selector - If specified filter for children.
- * @returns The children.
- * @see {@link https://api.jquery.com/children/}
- */
-exports.children = _matcher(function (elem) { return (0, domutils_1.getChildren)(elem).filter(utils_js_1.isTag); }, _removeDuplicates);
-/**
- * Gets the children of each element in the set of matched elements, including
- * text and comment nodes.
- *
- * @category Traversing
- * @example
- *
- * ```js
- * $('#fruits').contents().length;
- * //=> 3
- * ```
- *
- * @returns The children.
- * @see {@link https://api.jquery.com/contents/}
- */
-function contents() {
-    var elems = this.toArray().reduce(function (newElems, elem) {
-        return (0, domhandler_1.hasChildren)(elem) ? newElems.concat(elem.children) : newElems;
-    }, []);
-    return this._make(elems);
-}
-exports.contents = contents;
-/**
- * Iterates over a cheerio object, executing a function for each matched
- * element. When the callback is fired, the function is fired in the context of
- * the DOM element, so `this` refers to the current element, which is equivalent
- * to the function parameter `element`. To break out of the `each` loop early,
- * return with `false`.
- *
- * @category Traversing
- * @example
- *
- * ```js
- * const fruits = [];
- *
- * $('li').each(function (i, elem) {
- *   fruits[i] = $(this).text();
- * });
- *
- * fruits.join(', ');
- * //=> Apple, Orange, Pear
- * ```
- *
- * @param fn - Function to execute.
- * @returns The instance itself, useful for chaining.
- * @see {@link https://api.jquery.com/each/}
- */
-function each(fn) {
-    var i = 0;
-    var len = this.length;
-    while (i < len && fn.call(this[i], i, this[i]) !== false)
-        ++i;
-    return this;
-}
-exports.each = each;
-/**
- * Pass each element in the current matched set through a function, producing a
- * new Cheerio object containing the return values. The function can return an
- * individual data item or an array of data items to be inserted into the
- * resulting set. If an array is returned, the elements inside the array are
- * inserted into the set. If the function returns null or undefined, no element
- * will be inserted.
- *
- * @category Traversing
- * @example
- *
- * ```js
- * $('li')
- *   .map(function (i, el) {
- *     // this === el
- *     return $(this).text();
- *   })
- *   .toArray()
- *   .join(' ');
- * //=> "apple orange pear"
- * ```
- *
- * @param fn - Function to execute.
- * @returns The mapped elements, wrapped in a Cheerio collection.
- * @see {@link https://api.jquery.com/map/}
- */
-function map(fn) {
-    var elems = [];
-    for (var i = 0; i < this.length; i++) {
-        var el = this[i];
-        var val = fn.call(el, i, el);
-        if (val != null) {
-            elems = elems.concat(val);
-        }
-    }
-    return this._make(elems);
-}
-exports.map = map;
-/**
- * Creates a function to test if a filter is matched.
- *
- * @param match - A filter.
- * @returns A function that determines if a filter has been matched.
- */
-function getFilterFn(match) {
-    if (typeof match === 'function') {
-        return function (el, i) { return match.call(el, i, el); };
-    }
-    if ((0, utils_js_1.isCheerio)(match)) {
-        return function (el) { return Array.prototype.includes.call(match, el); };
-    }
-    return function (el) {
-        return match === el;
-    };
-}
-function filter(match) {
-    var _a;
-    return this._make(filterArray(this.toArray(), match, this.options.xmlMode, (_a = this._root) === null || _a === void 0 ? void 0 : _a[0]));
-}
-exports.filter = filter;
-function filterArray(nodes, match, xmlMode, root) {
-    return typeof match === 'string'
-        ? select.filter(match, nodes, { xmlMode: xmlMode, root: root })
-        : nodes.filter(getFilterFn(match));
-}
-exports.filterArray = filterArray;
-/**
- * Checks the current list of elements and returns `true` if _any_ of the
- * elements match the selector. If using an element or Cheerio selection,
- * returns `true` if _any_ of the elements match. If using a predicate function,
- * the function is executed in the context of the selected element, so `this`
- * refers to the current element.
- *
- * @category Attributes
- * @param selector - Selector for the selection.
- * @returns Whether or not the selector matches an element of the instance.
- * @see {@link https://api.jquery.com/is/}
- */
-function is(selector) {
-    var nodes = this.toArray();
-    return typeof selector === 'string'
-        ? select.some(nodes.filter(utils_js_1.isTag), selector, this.options)
-        : selector
-            ? nodes.some(getFilterFn(selector))
-            : false;
-}
-exports.is = is;
-/**
- * Remove elements from the set of matched elements. Given a Cheerio object that
- * represents a set of DOM elements, the `.not()` method constructs a new
- * Cheerio object from a subset of the matching elements. The supplied selector
- * is tested against each element; the elements that don't match the selector
- * will be included in the result.
- *
- * The `.not()` method can take a function as its argument in the same way that
- * `.filter()` does. Elements for which the function returns `true` are excluded
- * from the filtered set; all other elements are included.
- *
- * @category Traversing
- * @example <caption>Selector</caption>
- *
- * ```js
- * $('li').not('.apple').length;
- * //=> 2
- * ```
- *
- * @example <caption>Function</caption>
- *
- * ```js
- * $('li').not(function (i, el) {
- *   // this === el
- *   return $(this).attr('class') === 'orange';
- * }).length; //=> 2
- * ```
- *
- * @param match - Value to look for, following the rules above.
- * @param container - Optional node to filter instead.
- * @returns The filtered collection.
- * @see {@link https://api.jquery.com/not/}
- */
-function not(match) {
-    var nodes = this.toArray();
-    if (typeof match === 'string') {
-        var matches_1 = new Set(select.filter(match, nodes, this.options));
-        nodes = nodes.filter(function (el) { return !matches_1.has(el); });
-    }
-    else {
-        var filterFn_1 = getFilterFn(match);
-        nodes = nodes.filter(function (el, i) { return !filterFn_1(el, i); });
-    }
-    return this._make(nodes);
-}
-exports.not = not;
-/**
- * Filters the set of matched elements to only those which have the given DOM
- * element as a descendant or which have a descendant that matches the given
- * selector. Equivalent to `.filter(':has(selector)')`.
- *
- * @category Traversing
- * @example <caption>Selector</caption>
- *
- * ```js
- * $('ul').has('.pear').attr('id');
- * //=> fruits
- * ```
- *
- * @example <caption>Element</caption>
- *
- * ```js
- * $('ul').has($('.pear')[0]).attr('id');
- * //=> fruits
- * ```
- *
- * @param selectorOrHaystack - Element to look for.
- * @returns The filtered collection.
- * @see {@link https://api.jquery.com/has/}
- */
-function has(selectorOrHaystack) {
-    var _this = this;
-    return this.filter(typeof selectorOrHaystack === 'string'
-        ? // Using the `:has` selector here short-circuits searches.
-            ":has(".concat(selectorOrHaystack, ")")
-        : function (_, el) { return _this._make(el).find(selectorOrHaystack).length > 0; });
-}
-exports.has = has;
-/**
- * Will select the first element of a cheerio object.
- *
- * @category Traversing
- * @example
- *
- * ```js
- * $('#fruits').children().first().text();
- * //=> Apple
- * ```
- *
- * @returns The first element.
- * @see {@link https://api.jquery.com/first/}
- */
-function first() {
-    return this.length > 1 ? this._make(this[0]) : this;
-}
-exports.first = first;
-/**
- * Will select the last element of a cheerio object.
- *
- * @category Traversing
- * @example
- *
- * ```js
- * $('#fruits').children().last().text();
- * //=> Pear
- * ```
- *
- * @returns The last element.
- * @see {@link https://api.jquery.com/last/}
- */
-function last() {
-    return this.length > 0 ? this._make(this[this.length - 1]) : this;
-}
-exports.last = last;
-/**
- * Reduce the set of matched elements to the one at the specified index. Use
- * `.eq(-i)` to count backwards from the last selected element.
- *
- * @category Traversing
- * @example
- *
- * ```js
- * $('li').eq(0).text();
- * //=> Apple
- *
- * $('li').eq(-1).text();
- * //=> Pear
- * ```
- *
- * @param i - Index of the element to select.
- * @returns The element at the `i`th position.
- * @see {@link https://api.jquery.com/eq/}
- */
-function eq(i) {
-    var _a;
-    i = +i;
-    // Use the first identity optimization if possible
-    if (i === 0 && this.length <= 1)
-        return this;
-    if (i < 0)
-        i = this.length + i;
-    return this._make((_a = this[i]) !== null && _a !== void 0 ? _a : []);
-}
-exports.eq = eq;
-function get(i) {
-    if (i == null) {
-        return this.toArray();
-    }
-    return this[i < 0 ? this.length + i : i];
-}
-exports.get = get;
-/**
- * Retrieve all the DOM elements contained in the jQuery set as an array.
- *
- * @example
- *
- * ```js
- * $('li').toArray();
- * //=> [ {...}, {...}, {...} ]
- * ```
- *
- * @returns The contained items.
- */
-function toArray() {
-    return Array.prototype.slice.call(this);
-}
-exports.toArray = toArray;
-/**
- * Search for a given element from among the matched elements.
- *
- * @category Traversing
- * @example
- *
- * ```js
- * $('.pear').index();
- * //=> 2 $('.orange').index('li');
- * //=> 1
- * $('.apple').index($('#fruit, li'));
- * //=> 1
- * ```
- *
- * @param selectorOrNeedle - Element to look for.
- * @returns The index of the element.
- * @see {@link https://api.jquery.com/index/}
- */
-function index(selectorOrNeedle) {
-    var $haystack;
-    var needle;
-    if (selectorOrNeedle == null) {
-        $haystack = this.parent().children();
-        needle = this[0];
-    }
-    else if (typeof selectorOrNeedle === 'string') {
-        $haystack = this._make(selectorOrNeedle);
-        needle = this[0];
-    }
-    else {
-        // eslint-disable-next-line @typescript-eslint/no-this-alias
-        $haystack = this;
-        needle = (0, utils_js_1.isCheerio)(selectorOrNeedle)
-            ? selectorOrNeedle[0]
-            : selectorOrNeedle;
-    }
-    return Array.prototype.indexOf.call($haystack, needle);
-}
-exports.index = index;
-/**
- * Gets the elements matching the specified range (0-based position).
- *
- * @category Traversing
- * @example
- *
- * ```js
- * $('li').slice(1).eq(0).text();
- * //=> 'Orange'
- *
- * $('li').slice(1, 2).length;
- * //=> 1
- * ```
- *
- * @param start - A position at which the elements begin to be selected. If
- *   negative, it indicates an offset from the end of the set.
- * @param end - A position at which the elements stop being selected. If
- *   negative, it indicates an offset from the end of the set. If omitted, the
- *   range continues until the end of the set.
- * @returns The elements matching the specified range.
- * @see {@link https://api.jquery.com/slice/}
- */
-function slice(start, end) {
-    return this._make(Array.prototype.slice.call(this, start, end));
-}
-exports.slice = slice;
-/**
- * End the most recent filtering operation in the current chain and return the
- * set of matched elements to its previous state.
- *
- * @category Traversing
- * @example
- *
- * ```js
- * $('li').eq(0).end().length;
- * //=> 3
- * ```
- *
- * @returns The previous state of the set of matched elements.
- * @see {@link https://api.jquery.com/end/}
- */
-function end() {
-    var _a;
-    return (_a = this.prevObject) !== null && _a !== void 0 ? _a : this._make([]);
-}
-exports.end = end;
-/**
- * Add elements to the set of matched elements.
- *
- * @category Traversing
- * @example
- *
- * ```js
- * $('.apple').add('.orange').length;
- * //=> 2
- * ```
- *
- * @param other - Elements to add.
- * @param context - Optionally the context of the new selection.
- * @returns The combined set.
- * @see {@link https://api.jquery.com/add/}
- */
-function add(other, context) {
-    var selection = this._make(other, context);
-    var contents = (0, domutils_1.uniqueSort)(__spreadArray(__spreadArray([], this.get(), true), selection.get(), true));
-    return this._make(contents);
-}
-exports.add = add;
-/**
- * Add the previous set of elements on the stack to the current set, optionally
- * filtered by a selector.
- *
- * @category Traversing
- * @example
- *
- * ```js
- * $('li').eq(0).addBack('.orange').length;
- * //=> 2
- * ```
- *
- * @param selector - Selector for the elements to add.
- * @returns The combined set.
- * @see {@link https://api.jquery.com/addBack/}
- */
-function addBack(selector) {
-    return this.prevObject
-        ? this.add(selector ? this.prevObject.filter(selector) : this.prevObject)
-        : this;
-}
-exports.addBack = addBack;
-//# sourceMappingURL=traversing.js.map
-
-/***/ }),
-
-/***/ 641:
-/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
-
-"use strict";
-
-var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    var desc = Object.getOwnPropertyDescriptor(m, k);
-    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
-      desc = { enumerable: true, get: function() { return m[k]; } };
-    }
-    Object.defineProperty(o, k2, desc);
-}) : (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    o[k2] = m[k];
-}));
-var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
-    Object.defineProperty(o, "default", { enumerable: true, value: v });
-}) : function(o, v) {
-    o["default"] = v;
-});
-var __importStar = (this && this.__importStar) || function (mod) {
-    if (mod && mod.__esModule) return mod;
-    var result = {};
-    if (mod != null) for (var k in mod) if (k !== "default" && Object.prototype.hasOwnProperty.call(mod, k)) __createBinding(result, mod, k);
-    __setModuleDefault(result, mod);
-    return result;
-};
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.Cheerio = void 0;
-var Attributes = __importStar(__nccwpck_require__(8596));
-var Traversing = __importStar(__nccwpck_require__(6563));
-var Manipulation = __importStar(__nccwpck_require__(8196));
-var Css = __importStar(__nccwpck_require__(7084));
-var Forms = __importStar(__nccwpck_require__(5954));
-var Cheerio = /** @class */ (function () {
-    /**
-     * Instance of cheerio. Methods are specified in the modules. Usage of this
-     * constructor is not recommended. Please use `$.load` instead.
-     *
-     * @private
-     * @param elements - The new selection.
-     * @param root - Sets the root node.
-     * @param options - Options for the instance.
-     */
-    function Cheerio(elements, root, options) {
-        this.length = 0;
-        this.options = options;
-        this._root = root;
-        if (elements) {
-            for (var idx = 0; idx < elements.length; idx++) {
-                this[idx] = elements[idx];
-            }
-            this.length = elements.length;
-        }
-    }
-    return Cheerio;
-}());
-exports.Cheerio = Cheerio;
-/** Set a signature of the object. */
-Cheerio.prototype.cheerio = '[cheerio object]';
-/*
- * Make cheerio an array-like object
- */
-Cheerio.prototype.splice = Array.prototype.splice;
-// Support for (const element of $(...)) iteration:
-Cheerio.prototype[Symbol.iterator] = Array.prototype[Symbol.iterator];
-// Plug in the API
-Object.assign(Cheerio.prototype, Attributes, Traversing, Manipulation, Css, Forms);
-//# sourceMappingURL=cheerio.js.map
-
-/***/ }),
-
-/***/ 4612:
-/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
-
-"use strict";
-
-var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    var desc = Object.getOwnPropertyDescriptor(m, k);
-    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
-      desc = { enumerable: true, get: function() { return m[k]; } };
-    }
-    Object.defineProperty(o, k2, desc);
-}) : (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    o[k2] = m[k];
-}));
-var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
-    Object.defineProperty(o, "default", { enumerable: true, value: v });
-}) : function(o, v) {
-    o["default"] = v;
-});
-var __exportStar = (this && this.__exportStar) || function(m, exports) {
-    for (var p in m) if (p !== "default" && !Object.prototype.hasOwnProperty.call(exports, p)) __createBinding(exports, m, p);
-};
-var __importStar = (this && this.__importStar) || function (mod) {
-    if (mod && mod.__esModule) return mod;
-    var result = {};
-    if (mod != null) for (var k in mod) if (k !== "default" && Object.prototype.hasOwnProperty.call(mod, k)) __createBinding(result, mod, k);
-    __setModuleDefault(result, mod);
-    return result;
-};
-var __importDefault = (this && this.__importDefault) || function (mod) {
-    return (mod && mod.__esModule) ? mod : { "default": mod };
-};
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.root = exports.parseHTML = exports.merge = exports.contains = exports.text = exports.xml = exports.html = exports.load = void 0;
-/**
- * Types used in signatures of Cheerio methods.
- *
- * @category Cheerio
- */
-__exportStar(__nccwpck_require__(9317), exports);
-var load_js_1 = __nccwpck_require__(1313);
-var parse_js_1 = __nccwpck_require__(9024);
-var parse5_adapter_js_1 = __nccwpck_require__(8186);
-var dom_serializer_1 = __importDefault(__nccwpck_require__(8621));
-var htmlparser2_1 = __nccwpck_require__(2928);
-var parse = (0, parse_js_1.getParse)(function (content, options, isDocument, context) {
-    return options.xmlMode || options._useHtmlParser2
-        ? (0, htmlparser2_1.parseDocument)(content, options)
-        : (0, parse5_adapter_js_1.parseWithParse5)(content, options, isDocument, context);
-});
-// Duplicate docs due to https://github.com/TypeStrong/typedoc/issues/1616
-/**
- * Create a querying function, bound to a document created from the provided markup.
- *
- * Note that similar to web browser contexts, this operation may introduce
- * `<html>`, `<head>`, and `<body>` elements; set `isDocument` to `false` to
- * switch to fragment mode and disable this.
- *
- * @param content - Markup to be loaded.
- * @param options - Options for the created instance.
- * @param isDocument - Allows parser to be switched to fragment mode.
- * @returns The loaded document.
- * @see {@link https://cheerio.js.org#loading} for additional usage information.
- */
-exports.load = (0, load_js_1.getLoad)(parse, function (dom, options) {
-    return options.xmlMode || options._useHtmlParser2
-        ? (0, dom_serializer_1.default)(dom, options)
-        : (0, parse5_adapter_js_1.renderWithParse5)(dom);
-});
-/**
- * The default cheerio instance.
- *
- * @deprecated Use the function returned by `load` instead.
- */
-exports["default"] = (0, exports.load)([]);
-var static_js_1 = __nccwpck_require__(2);
-Object.defineProperty(exports, "html", ({ enumerable: true, get: function () { return static_js_1.html; } }));
-Object.defineProperty(exports, "xml", ({ enumerable: true, get: function () { return static_js_1.xml; } }));
-Object.defineProperty(exports, "text", ({ enumerable: true, get: function () { return static_js_1.text; } }));
-var staticMethods = __importStar(__nccwpck_require__(2));
-/**
- * In order to promote consistency with the jQuery library, users are encouraged
- * to instead use the static method of the same name.
- *
- * @deprecated
- * @example
- *
- * ```js
- * const $ = cheerio.load('<div><p></p></div>');
- *
- * $.contains($('div').get(0), $('p').get(0));
- * //=> true
- *
- * $.contains($('p').get(0), $('div').get(0));
- * //=> false
- * ```
- *
- * @returns {boolean}
- */
-exports.contains = staticMethods.contains;
-/**
- * In order to promote consistency with the jQuery library, users are encouraged
- * to instead use the static method of the same name.
- *
- * @deprecated
- * @example
- *
- * ```js
- * const $ = cheerio.load('');
- *
- * $.merge([1, 2], [3, 4]);
- * //=> [1, 2, 3, 4]
- * ```
- */
-exports.merge = staticMethods.merge;
-/**
- * In order to promote consistency with the jQuery library, users are encouraged
- * to instead use the static method of the same name as it is defined on the
- * "loaded" Cheerio factory function.
- *
- * @deprecated See {@link static/parseHTML}.
- * @example
- *
- * ```js
- * const $ = cheerio.load('');
- * $.parseHTML('<b>markup</b>');
- * ```
- */
-exports.parseHTML = staticMethods.parseHTML;
-/**
- * Users seeking to access the top-level element of a parsed document should
- * instead use the `root` static method of a "loaded" Cheerio function.
- *
- * @deprecated
- * @example
- *
- * ```js
- * const $ = cheerio.load('');
- * $.root();
- * ```
- */
-exports.root = staticMethods.root;
-//# sourceMappingURL=index.js.map
-
-/***/ }),
-
-/***/ 1313:
-/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
-
-"use strict";
-
-var __extends = (this && this.__extends) || (function () {
-    var extendStatics = function (d, b) {
-        extendStatics = Object.setPrototypeOf ||
-            ({ __proto__: [] } instanceof Array && function (d, b) { d.__proto__ = b; }) ||
-            function (d, b) { for (var p in b) if (Object.prototype.hasOwnProperty.call(b, p)) d[p] = b[p]; };
-        return extendStatics(d, b);
-    };
-    return function (d, b) {
-        if (typeof b !== "function" && b !== null)
-            throw new TypeError("Class extends value " + String(b) + " is not a constructor or null");
-        extendStatics(d, b);
-        function __() { this.constructor = d; }
-        d.prototype = b === null ? Object.create(b) : (__.prototype = b.prototype, new __());
-    };
-})();
-var __assign = (this && this.__assign) || function () {
-    __assign = Object.assign || function(t) {
-        for (var s, i = 1, n = arguments.length; i < n; i++) {
-            s = arguments[i];
-            for (var p in s) if (Object.prototype.hasOwnProperty.call(s, p))
-                t[p] = s[p];
-        }
-        return t;
-    };
-    return __assign.apply(this, arguments);
-};
-var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    var desc = Object.getOwnPropertyDescriptor(m, k);
-    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
-      desc = { enumerable: true, get: function() { return m[k]; } };
-    }
-    Object.defineProperty(o, k2, desc);
-}) : (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    o[k2] = m[k];
-}));
-var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
-    Object.defineProperty(o, "default", { enumerable: true, value: v });
-}) : function(o, v) {
-    o["default"] = v;
-});
-var __importStar = (this && this.__importStar) || function (mod) {
-    if (mod && mod.__esModule) return mod;
-    var result = {};
-    if (mod != null) for (var k in mod) if (k !== "default" && Object.prototype.hasOwnProperty.call(mod, k)) __createBinding(result, mod, k);
-    __setModuleDefault(result, mod);
-    return result;
-};
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.getLoad = void 0;
-var options_js_1 = __importStar(__nccwpck_require__(9901));
-var staticMethods = __importStar(__nccwpck_require__(2));
-var cheerio_js_1 = __nccwpck_require__(641);
-var utils_js_1 = __nccwpck_require__(1183);
-function getLoad(parse, render) {
-    /**
-     * Create a querying function, bound to a document created from the provided markup.
-     *
-     * Note that similar to web browser contexts, this operation may introduce
-     * `<html>`, `<head>`, and `<body>` elements; set `isDocument` to `false` to
-     * switch to fragment mode and disable this.
-     *
-     * @param content - Markup to be loaded.
-     * @param options - Options for the created instance.
-     * @param isDocument - Allows parser to be switched to fragment mode.
-     * @returns The loaded document.
-     * @see {@link https://cheerio.js.org#loading} for additional usage information.
-     */
-    return function load(content, options, isDocument) {
-        if (isDocument === void 0) { isDocument = true; }
-        if (content == null) {
-            throw new Error('cheerio.load() expects a string');
-        }
-        var internalOpts = __assign(__assign({}, options_js_1.default), (0, options_js_1.flatten)(options));
-        var initialRoot = parse(content, internalOpts, isDocument, null);
-        /** Create an extended class here, so that extensions only live on one instance. */
-        var LoadedCheerio = /** @class */ (function (_super) {
-            __extends(LoadedCheerio, _super);
-            function LoadedCheerio() {
-                return _super !== null && _super.apply(this, arguments) || this;
-            }
-            LoadedCheerio.prototype._make = function (selector, context) {
-                var cheerio = initialize(selector, context);
-                cheerio.prevObject = this;
-                return cheerio;
-            };
-            LoadedCheerio.prototype._parse = function (content, options, isDocument, context) {
-                return parse(content, options, isDocument, context);
-            };
-            LoadedCheerio.prototype._render = function (dom) {
-                return render(dom, this.options);
-            };
-            return LoadedCheerio;
-        }(cheerio_js_1.Cheerio));
-        function initialize(selector, context, root, opts) {
-            if (root === void 0) { root = initialRoot; }
-            // $($)
-            if (selector && (0, utils_js_1.isCheerio)(selector))
-                return selector;
-            var options = __assign(__assign({}, internalOpts), (0, options_js_1.flatten)(opts));
-            var r = typeof root === 'string'
-                ? [parse(root, options, false, null)]
-                : 'length' in root
-                    ? root
-                    : [root];
-            var rootInstance = (0, utils_js_1.isCheerio)(r)
-                ? r
-                : new LoadedCheerio(r, null, options);
-            // Add a cyclic reference, so that calling methods on `_root` never fails.
-            rootInstance._root = rootInstance;
-            // $(), $(null), $(undefined), $(false)
-            if (!selector) {
-                return new LoadedCheerio(undefined, rootInstance, options);
-            }
-            var elements = typeof selector === 'string' && (0, utils_js_1.isHtml)(selector)
-                ? // $(<html>)
-                    parse(selector, options, false, null).children
-                : isNode(selector)
-                    ? // $(dom)
-                        [selector]
-                    : Array.isArray(selector)
-                        ? // $([dom])
-                            selector
-                        : undefined;
-            var instance = new LoadedCheerio(elements, rootInstance, options);
-            if (elements) {
-                return instance;
-            }
-            if (typeof selector !== 'string') {
-                throw new Error('Unexpected type of selector');
-            }
-            // We know that our selector is a string now.
-            var search = selector;
-            var searchContext = !context
-                ? // If we don't have a context, maybe we have a root, from loading
-                    rootInstance
-                : typeof context === 'string'
-                    ? (0, utils_js_1.isHtml)(context)
-                        ? // $('li', '<ul>...</ul>')
-                            new LoadedCheerio([parse(context, options, false, null)], rootInstance, options)
-                        : // $('li', 'ul')
-                            ((search = "".concat(context, " ").concat(search)), rootInstance)
-                    : (0, utils_js_1.isCheerio)(context)
-                        ? // $('li', $)
-                            context
-                        : // $('li', node), $('li', [nodes])
-                            new LoadedCheerio(Array.isArray(context) ? context : [context], rootInstance, options);
-            // If we still don't have a context, return
-            if (!searchContext)
-                return instance;
-            /*
-             * #id, .class, tag
-             */
-            return searchContext.find(search);
-        }
-        // Add in static methods & properties
-        Object.assign(initialize, staticMethods, {
-            load: load,
-            // `_root` and `_options` are used in static methods.
-            _root: initialRoot,
-            _options: internalOpts,
-            // Add `fn` for plugins
-            fn: LoadedCheerio.prototype,
-            // Add the prototype here to maintain `instanceof` behavior.
-            prototype: LoadedCheerio.prototype,
-        });
-        return initialize;
-    };
-}
-exports.getLoad = getLoad;
-function isNode(obj) {
-    return (!!obj.name ||
-        obj.type === 'root' ||
-        obj.type === 'text' ||
-        obj.type === 'comment');
-}
-//# sourceMappingURL=load.js.map
-
-/***/ }),
-
-/***/ 9901:
-/***/ (function(__unused_webpack_module, exports) {
-
-"use strict";
-
-var __assign = (this && this.__assign) || function () {
-    __assign = Object.assign || function(t) {
-        for (var s, i = 1, n = arguments.length; i < n; i++) {
-            s = arguments[i];
-            for (var p in s) if (Object.prototype.hasOwnProperty.call(s, p))
-                t[p] = s[p];
-        }
-        return t;
-    };
-    return __assign.apply(this, arguments);
-};
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.flatten = void 0;
-var defaultOpts = {
-    xml: false,
-    decodeEntities: true,
-};
-/** Cheerio default options. */
-exports["default"] = defaultOpts;
-var xmlModeDefault = {
-    _useHtmlParser2: true,
-    xmlMode: true,
-};
-/**
- * Flatten the options for Cheerio.
- *
- * This will set `_useHtmlParser2` to true if `xml` is set to true.
- *
- * @param options - The options to flatten.
- * @returns The flattened options.
- */
-function flatten(options) {
-    return (options === null || options === void 0 ? void 0 : options.xml)
-        ? typeof options.xml === 'boolean'
-            ? xmlModeDefault
-            : __assign(__assign({}, xmlModeDefault), options.xml)
-        : options !== null && options !== void 0 ? options : undefined;
-}
-exports.flatten = flatten;
-//# sourceMappingURL=options.js.map
-
-/***/ }),
-
-/***/ 9024:
-/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
-
-"use strict";
-
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.update = exports.getParse = void 0;
-var domutils_1 = __nccwpck_require__(1754);
-var domhandler_1 = __nccwpck_require__(4038);
-/**
- * Get the parse function with options.
- *
- * @param parser - The parser function.
- * @returns The parse function with options.
- */
-function getParse(parser) {
-    /**
-     * Parse a HTML string or a node.
-     *
-     * @param content - The HTML string or node.
-     * @param options - The parser options.
-     * @param isDocument - If `content` is a document.
-     * @param context - The context node in the DOM tree.
-     * @returns The parsed document node.
-     */
-    return function parse(content, options, isDocument, context) {
-        if (typeof Buffer !== 'undefined' && Buffer.isBuffer(content)) {
-            content = content.toString();
-        }
-        if (typeof content === 'string') {
-            return parser(content, options, isDocument, context);
-        }
-        var doc = content;
-        if (!Array.isArray(doc) && (0, domhandler_1.isDocument)(doc)) {
-            // If `doc` is already a root, just return it
-            return doc;
-        }
-        // Add conent to new root element
-        var root = new domhandler_1.Document([]);
-        // Update the DOM using the root
-        update(doc, root);
-        return root;
-    };
-}
-exports.getParse = getParse;
-/**
- * Update the dom structure, for one changed layer.
- *
- * @param newChilds - The new children.
- * @param parent - The new parent.
- * @returns The parent node.
- */
-function update(newChilds, parent) {
-    // Normalize
-    var arr = Array.isArray(newChilds) ? newChilds : [newChilds];
-    // Update parent
-    if (parent) {
-        parent.children = arr;
-    }
-    else {
-        parent = null;
-    }
-    // Update neighbors
-    for (var i = 0; i < arr.length; i++) {
-        var node = arr[i];
-        // Cleanly remove existing nodes from their previous structures.
-        if (node.parent && node.parent.children !== arr) {
-            (0, domutils_1.removeElement)(node);
-        }
-        if (parent) {
-            node.prev = arr[i - 1] || null;
-            node.next = arr[i + 1] || null;
-        }
-        else {
-            node.prev = node.next = null;
-        }
-        node.parent = parent;
-    }
-    return parent;
-}
-exports.update = update;
-//# sourceMappingURL=parse.js.map
-
-/***/ }),
-
-/***/ 8186:
-/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
-
-"use strict";
-
-var __spreadArray = (this && this.__spreadArray) || function (to, from, pack) {
-    if (pack || arguments.length === 2) for (var i = 0, l = from.length, ar; i < l; i++) {
-        if (ar || !(i in from)) {
-            if (!ar) ar = Array.prototype.slice.call(from, 0, i);
-            ar[i] = from[i];
-        }
-    }
-    return to.concat(ar || Array.prototype.slice.call(from));
-};
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.renderWithParse5 = exports.parseWithParse5 = void 0;
-var domhandler_1 = __nccwpck_require__(4038);
-var parse5_1 = __nccwpck_require__(3095);
-var parse5_htmlparser2_tree_adapter_1 = __nccwpck_require__(9000);
-/**
- * Parse the content with `parse5` in the context of the given `ParentNode`.
- *
- * @param content - The content to parse.
- * @param options - A set of options to use to parse.
- * @param isDocument - Whether to parse the content as a full HTML document.
- * @param context - The context in which to parse the content.
- * @returns The parsed content.
- */
-function parseWithParse5(content, options, isDocument, context) {
-    var opts = {
-        scriptingEnabled: typeof options.scriptingEnabled === 'boolean'
-            ? options.scriptingEnabled
-            : true,
-        treeAdapter: parse5_htmlparser2_tree_adapter_1.adapter,
-        sourceCodeLocationInfo: options.sourceCodeLocationInfo,
-    };
-    return isDocument
-        ? (0, parse5_1.parse)(content, opts)
-        : (0, parse5_1.parseFragment)(context, content, opts);
-}
-exports.parseWithParse5 = parseWithParse5;
-var renderOpts = { treeAdapter: parse5_htmlparser2_tree_adapter_1.adapter };
-/**
- * Renders the given DOM tree with `parse5` and returns the result as a string.
- *
- * @param dom - The DOM tree to render.
- * @returns The rendered document.
- */
-function renderWithParse5(dom) {
-    var _a;
-    /*
-     * `dom-serializer` passes over the special "root" node and renders the
-     * node's children in its place. To mimic this behavior with `parse5`, an
-     * equivalent operation must be applied to the input array.
-     */
-    var nodes = 'length' in dom ? dom : [dom];
-    for (var index = 0; index < nodes.length; index += 1) {
-        var node = nodes[index];
-        if ((0, domhandler_1.isDocument)(node)) {
-            (_a = Array.prototype.splice).call.apply(_a, __spreadArray([nodes, index, 1], node.children, false));
-        }
-    }
-    var result = '';
-    for (var index = 0; index < nodes.length; index += 1) {
-        var node = nodes[index];
-        result += (0, parse5_1.serializeOuter)(node, renderOpts);
-    }
-    return result;
-}
-exports.renderWithParse5 = renderWithParse5;
-//# sourceMappingURL=parse5-adapter.js.map
-
-/***/ }),
-
-/***/ 2:
-/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
-
-"use strict";
-
-var __assign = (this && this.__assign) || function () {
-    __assign = Object.assign || function(t) {
-        for (var s, i = 1, n = arguments.length; i < n; i++) {
-            s = arguments[i];
-            for (var p in s) if (Object.prototype.hasOwnProperty.call(s, p))
-                t[p] = s[p];
-        }
-        return t;
-    };
-    return __assign.apply(this, arguments);
-};
-var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    var desc = Object.getOwnPropertyDescriptor(m, k);
-    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
-      desc = { enumerable: true, get: function() { return m[k]; } };
-    }
-    Object.defineProperty(o, k2, desc);
-}) : (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    o[k2] = m[k];
-}));
-var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
-    Object.defineProperty(o, "default", { enumerable: true, value: v });
-}) : function(o, v) {
-    o["default"] = v;
-});
-var __importStar = (this && this.__importStar) || function (mod) {
-    if (mod && mod.__esModule) return mod;
-    var result = {};
-    if (mod != null) for (var k in mod) if (k !== "default" && Object.prototype.hasOwnProperty.call(mod, k)) __createBinding(result, mod, k);
-    __setModuleDefault(result, mod);
-    return result;
-};
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.merge = exports.contains = exports.root = exports.parseHTML = exports.text = exports.xml = exports.html = void 0;
-var domutils_1 = __nccwpck_require__(1754);
-var options_js_1 = __importStar(__nccwpck_require__(9901));
-/**
- * Helper function to render a DOM.
- *
- * @param that - Cheerio instance to render.
- * @param dom - The DOM to render. Defaults to `that`'s root.
- * @param options - Options for rendering.
- * @returns The rendered document.
- */
-function render(that, dom, options) {
-    if (!that)
-        return '';
-    return that(dom !== null && dom !== void 0 ? dom : that._root.children, null, undefined, options).toString();
-}
-/**
- * Checks if a passed object is an options object.
- *
- * @param dom - Object to check if it is an options object.
- * @returns Whether the object is an options object.
- */
-function isOptions(dom, options) {
-    return (!options &&
-        typeof dom === 'object' &&
-        dom != null &&
-        !('length' in dom) &&
-        !('type' in dom));
-}
-function html(dom, options) {
-    /*
-     * Be flexible about parameters, sometimes we call html(),
-     * with options as only parameter
-     * check dom argument for dom element specific properties
-     * assume there is no 'length' or 'type' properties in the options object
-     */
-    var toRender = isOptions(dom) ? ((options = dom), undefined) : dom;
-    /*
-     * Sometimes `$.html()` is used without preloading html,
-     * so fallback non-existing options to the default ones.
-     */
-    var opts = __assign(__assign(__assign({}, options_js_1.default), this === null || this === void 0 ? void 0 : this._options), (0, options_js_1.flatten)(options !== null && options !== void 0 ? options : {}));
-    return render(this, toRender, opts);
-}
-exports.html = html;
-/**
- * Render the document as XML.
- *
- * @param dom - Element to render.
- * @returns THe rendered document.
- */
-function xml(dom) {
-    var options = __assign(__assign({}, this._options), { xmlMode: true });
-    return render(this, dom, options);
-}
-exports.xml = xml;
-/**
- * Render the document as text.
- *
- * This returns the `textContent` of the passed elements. The result will
- * include the contents of `script` and `stype` elements. To avoid this, use
- * `.prop('innerText')` instead.
- *
- * @param elements - Elements to render.
- * @returns The rendered document.
- */
-function text(elements) {
-    var elems = elements ? elements : this ? this.root() : [];
-    var ret = '';
-    for (var i = 0; i < elems.length; i++) {
-        ret += (0, domutils_1.textContent)(elems[i]);
-    }
-    return ret;
-}
-exports.text = text;
-function parseHTML(data, context, keepScripts) {
-    if (keepScripts === void 0) { keepScripts = typeof context === 'boolean' ? context : false; }
-    if (!data || typeof data !== 'string') {
-        return null;
-    }
-    if (typeof context === 'boolean') {
-        keepScripts = context;
-    }
-    var parsed = this.load(data, options_js_1.default, false);
-    if (!keepScripts) {
-        parsed('script').remove();
-    }
-    /*
-     * The `children` array is used by Cheerio internally to group elements that
-     * share the same parents. When nodes created through `parseHTML` are
-     * inserted into previously-existing DOM structures, they will be removed
-     * from the `children` array. The results of `parseHTML` should remain
-     * constant across these operations, so a shallow copy should be returned.
-     */
-    return parsed.root()[0].children.slice();
-}
-exports.parseHTML = parseHTML;
-/**
- * Sometimes you need to work with the top-level root element. To query it, you
- * can use `$.root()`.
- *
- * @example
- *
- * ```js
- * $.root().append('<ul id="vegetables"></ul>').html();
- * //=> <ul id="fruits">...</ul><ul id="vegetables"></ul>
- * ```
- *
- * @returns Cheerio instance wrapping the root node.
- * @alias Cheerio.root
- */
-function root() {
-    return this(this._root);
-}
-exports.root = root;
-/**
- * Checks to see if the `contained` DOM element is a descendant of the
- * `container` DOM element.
- *
- * @param container - Potential parent node.
- * @param contained - Potential child node.
- * @returns Indicates if the nodes contain one another.
- * @alias Cheerio.contains
- * @see {@link https://api.jquery.com/jQuery.contains/}
- */
-function contains(container, contained) {
-    // According to the jQuery API, an element does not "contain" itself
-    if (contained === container) {
-        return false;
-    }
-    /*
-     * Step up the descendants, stopping when the root element is reached
-     * (signaled by `.parent` returning a reference to the same object)
-     */
-    var next = contained;
-    while (next && next !== next.parent) {
-        next = next.parent;
-        if (next === container) {
-            return true;
-        }
-    }
-    return false;
-}
-exports.contains = contains;
-/**
- * $.merge().
- *
- * @param arr1 - First array.
- * @param arr2 - Second array.
- * @returns `arr1`, with elements of `arr2` inserted.
- * @alias Cheerio.merge
- * @see {@link https://api.jquery.com/jQuery.merge/}
- */
-function merge(arr1, arr2) {
-    if (!isArrayLike(arr1) || !isArrayLike(arr2)) {
-        return;
-    }
-    var newLength = arr1.length;
-    var len = +arr2.length;
-    for (var i = 0; i < len; i++) {
-        arr1[newLength++] = arr2[i];
-    }
-    arr1.length = newLength;
-    return arr1;
-}
-exports.merge = merge;
-/**
- * Checks if an object is array-like.
- *
- * @param item - Item to check.
- * @returns Indicates if the item is array-like.
- */
-function isArrayLike(item) {
-    if (Array.isArray(item)) {
-        return true;
-    }
-    if (typeof item !== 'object' ||
-        !Object.prototype.hasOwnProperty.call(item, 'length') ||
-        typeof item.length !== 'number' ||
-        item.length < 0) {
-        return false;
-    }
-    for (var i = 0; i < item.length; i++) {
-        if (!(i in item)) {
-            return false;
-        }
-    }
-    return true;
-}
-//# sourceMappingURL=static.js.map
-
-/***/ }),
-
-/***/ 9317:
-/***/ ((__unused_webpack_module, exports) => {
-
-"use strict";
-
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-//# sourceMappingURL=types.js.map
-
-/***/ }),
-
-/***/ 1183:
-/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
-
-"use strict";
-
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.isHtml = exports.cloneDom = exports.domEach = exports.cssCase = exports.camelCase = exports.isCheerio = exports.isTag = void 0;
-var domhandler_1 = __nccwpck_require__(4038);
-/**
- * Check if the DOM element is a tag.
- *
- * `isTag(type)` includes `<script>` and `<style>` tags.
- *
- * @private
- * @category Utils
- * @param type - The DOM node to check.
- * @returns Whether the node is a tag.
- */
-var domhandler_2 = __nccwpck_require__(4038);
-Object.defineProperty(exports, "isTag", ({ enumerable: true, get: function () { return domhandler_2.isTag; } }));
-/**
- * Checks if an object is a Cheerio instance.
- *
- * @category Utils
- * @param maybeCheerio - The object to check.
- * @returns Whether the object is a Cheerio instance.
- */
-function isCheerio(maybeCheerio) {
-    return maybeCheerio.cheerio != null;
-}
-exports.isCheerio = isCheerio;
-/**
- * Convert a string to camel case notation.
- *
- * @private
- * @category Utils
- * @param str - The string to be converted.
- * @returns String in camel case notation.
- */
-function camelCase(str) {
-    return str.replace(/[_.-](\w|$)/g, function (_, x) { return x.toUpperCase(); });
-}
-exports.camelCase = camelCase;
-/**
- * Convert a string from camel case to "CSS case", where word boundaries are
- * described by hyphens ("-") and all characters are lower-case.
- *
- * @private
- * @category Utils
- * @param str - The string to be converted.
- * @returns String in "CSS case".
- */
-function cssCase(str) {
-    return str.replace(/[A-Z]/g, '-$&').toLowerCase();
-}
-exports.cssCase = cssCase;
-/**
- * Iterate over each DOM element without creating intermediary Cheerio instances.
- *
- * This is indented for use internally to avoid otherwise unnecessary memory
- * pressure introduced by _make.
- *
- * @category Utils
- * @param array - The array to iterate over.
- * @param fn - Function to call.
- * @returns The original instance.
- */
-function domEach(array, fn) {
-    var len = array.length;
-    for (var i = 0; i < len; i++)
-        fn(array[i], i);
-    return array;
-}
-exports.domEach = domEach;
-/**
- * Create a deep copy of the given DOM structure. Sets the parents of the copies
- * of the passed nodes to `null`.
- *
- * @private
- * @category Utils
- * @param dom - The domhandler-compliant DOM structure.
- * @returns - The cloned DOM.
- */
-function cloneDom(dom) {
-    var clone = 'length' in dom
-        ? Array.prototype.map.call(dom, function (el) { return (0, domhandler_1.cloneNode)(el, true); })
-        : [(0, domhandler_1.cloneNode)(dom, true)];
-    // Add a root node around the cloned nodes
-    var root = new domhandler_1.Document(clone);
-    clone.forEach(function (node) {
-        node.parent = root;
-    });
-    return clone;
-}
-exports.cloneDom = cloneDom;
-var CharacterCodes;
-(function (CharacterCodes) {
-    CharacterCodes[CharacterCodes["LowerA"] = 97] = "LowerA";
-    CharacterCodes[CharacterCodes["LowerZ"] = 122] = "LowerZ";
-    CharacterCodes[CharacterCodes["UpperA"] = 65] = "UpperA";
-    CharacterCodes[CharacterCodes["UpperZ"] = 90] = "UpperZ";
-    CharacterCodes[CharacterCodes["Exclamation"] = 33] = "Exclamation";
-})(CharacterCodes || (CharacterCodes = {}));
-/**
- * Check if string is HTML.
- *
- * Tests for a `<` within a string, immediate followed by a letter and
- * eventually followed by a `>`.
- *
- * @private
- * @category Utils
- * @param str - The string to check.
- * @returns Indicates if `str` is HTML.
- */
-function isHtml(str) {
-    var tagStart = str.indexOf('<');
-    if (tagStart < 0 || tagStart > str.length - 3)
-        return false;
-    var tagChar = str.charCodeAt(tagStart + 1);
-    return (((tagChar >= CharacterCodes.LowerA && tagChar <= CharacterCodes.LowerZ) ||
-        (tagChar >= CharacterCodes.UpperA && tagChar <= CharacterCodes.UpperZ) ||
-        tagChar === CharacterCodes.Exclamation) &&
-        str.includes('>', tagStart + 2));
-}
-exports.isHtml = isHtml;
-//# sourceMappingURL=utils.js.map
-
-/***/ }),
-
 /***/ 6863:
 /***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
 
@@ -13540,7 +9928,7 @@ function cloneChildren(childs) {
 "use strict";
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.getFeed = void 0;
+exports.getFeed = getFeed;
 var stringify_js_1 = __nccwpck_require__(9561);
 var legacy_js_1 = __nccwpck_require__(2185);
 /**
@@ -13558,7 +9946,6 @@ function getFeed(doc) {
             ? getAtomFeed(feedRoot)
             : getRssFeed(feedRoot);
 }
-exports.getFeed = getFeed;
 /**
  * Parse an Atom feed.
  *
@@ -13738,7 +10125,10 @@ function isValidFeed(value) {
 "use strict";
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.uniqueSort = exports.compareDocumentPosition = exports.DocumentPosition = exports.removeSubsets = void 0;
+exports.DocumentPosition = void 0;
+exports.removeSubsets = removeSubsets;
+exports.compareDocumentPosition = compareDocumentPosition;
+exports.uniqueSort = uniqueSort;
 var domhandler_1 = __nccwpck_require__(4038);
 /**
  * Given an array of nodes, remove any member that is contained by another
@@ -13774,7 +10164,6 @@ function removeSubsets(nodes) {
     }
     return nodes;
 }
-exports.removeSubsets = removeSubsets;
 /**
  * @category Helpers
  * @see {@link http://dom.spec.whatwg.org/#dom-node-comparedocumentposition}
@@ -13786,7 +10175,7 @@ var DocumentPosition;
     DocumentPosition[DocumentPosition["FOLLOWING"] = 4] = "FOLLOWING";
     DocumentPosition[DocumentPosition["CONTAINS"] = 8] = "CONTAINS";
     DocumentPosition[DocumentPosition["CONTAINED_BY"] = 16] = "CONTAINED_BY";
-})(DocumentPosition = exports.DocumentPosition || (exports.DocumentPosition = {}));
+})(DocumentPosition || (exports.DocumentPosition = DocumentPosition = {}));
 /**
  * Compare the position of one node against another node in any other document,
  * returning a bitmask with the values from {@link DocumentPosition}.
@@ -13852,7 +10241,6 @@ function compareDocumentPosition(nodeA, nodeB) {
     }
     return DocumentPosition.PRECEDING;
 }
-exports.compareDocumentPosition = compareDocumentPosition;
 /**
  * Sort an array of nodes based on their relative position in the document,
  * removing any duplicate nodes. If the array contains nodes that do not belong
@@ -13876,7 +10264,6 @@ function uniqueSort(nodes) {
     });
     return nodes;
 }
-exports.uniqueSort = uniqueSort;
 //# sourceMappingURL=helpers.js.map
 
 /***/ }),
@@ -13927,7 +10314,12 @@ Object.defineProperty(exports, "hasChildren", ({ enumerable: true, get: function
 "use strict";
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.getElementsByTagType = exports.getElementsByTagName = exports.getElementById = exports.getElements = exports.testElement = void 0;
+exports.testElement = testElement;
+exports.getElements = getElements;
+exports.getElementById = getElementById;
+exports.getElementsByTagName = getElementsByTagName;
+exports.getElementsByClassName = getElementsByClassName;
+exports.getElementsByTagType = getElementsByTagType;
 var domhandler_1 = __nccwpck_require__(4038);
 var querying_js_1 = __nccwpck_require__(9908);
 /**
@@ -14012,7 +10404,6 @@ function testElement(options, node) {
     var test = compileTest(options);
     return test ? test(node) : true;
 }
-exports.testElement = testElement;
 /**
  * Returns all nodes that match `options`.
  *
@@ -14028,7 +10419,6 @@ function getElements(options, nodes, recurse, limit) {
     var test = compileTest(options);
     return test ? (0, querying_js_1.filter)(test, nodes, recurse, limit) : [];
 }
-exports.getElements = getElements;
 /**
  * Returns the node with the supplied ID.
  *
@@ -14044,7 +10434,6 @@ function getElementById(id, nodes, recurse) {
         nodes = [nodes];
     return (0, querying_js_1.findOne)(getAttribCheck("id", id), nodes, recurse);
 }
-exports.getElementById = getElementById;
 /**
  * Returns all nodes with the supplied `tagName`.
  *
@@ -14060,7 +10449,21 @@ function getElementsByTagName(tagName, nodes, recurse, limit) {
     if (limit === void 0) { limit = Infinity; }
     return (0, querying_js_1.filter)(Checks["tag_name"](tagName), nodes, recurse, limit);
 }
-exports.getElementsByTagName = getElementsByTagName;
+/**
+ * Returns all nodes with the supplied `className`.
+ *
+ * @category Legacy Query Functions
+ * @param className Class name to search for.
+ * @param nodes Nodes to search through.
+ * @param recurse Also consider child nodes.
+ * @param limit Maximum number of nodes to return.
+ * @returns All nodes with the supplied `className`.
+ */
+function getElementsByClassName(className, nodes, recurse, limit) {
+    if (recurse === void 0) { recurse = true; }
+    if (limit === void 0) { limit = Infinity; }
+    return (0, querying_js_1.filter)(getAttribCheck("class", className), nodes, recurse, limit);
+}
 /**
  * Returns all nodes with the supplied `type`.
  *
@@ -14076,7 +10479,6 @@ function getElementsByTagType(type, nodes, recurse, limit) {
     if (limit === void 0) { limit = Infinity; }
     return (0, querying_js_1.filter)(Checks["tag_type"](type), nodes, recurse, limit);
 }
-exports.getElementsByTagType = getElementsByTagType;
 //# sourceMappingURL=legacy.js.map
 
 /***/ }),
@@ -14087,7 +10489,12 @@ exports.getElementsByTagType = getElementsByTagType;
 "use strict";
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.prepend = exports.prependChild = exports.append = exports.appendChild = exports.replaceElement = exports.removeElement = void 0;
+exports.removeElement = removeElement;
+exports.replaceElement = replaceElement;
+exports.appendChild = appendChild;
+exports.append = append;
+exports.prependChild = prependChild;
+exports.prepend = prepend;
 /**
  * Remove an element from the dom
  *
@@ -14110,7 +10517,6 @@ function removeElement(elem) {
     elem.prev = null;
     elem.parent = null;
 }
-exports.removeElement = removeElement;
 /**
  * Replace an element in the dom
  *
@@ -14134,7 +10540,6 @@ function replaceElement(elem, replacement) {
         elem.parent = null;
     }
 }
-exports.replaceElement = replaceElement;
 /**
  * Append a child to an element.
  *
@@ -14155,7 +10560,6 @@ function appendChild(parent, child) {
         child.prev = null;
     }
 }
-exports.appendChild = appendChild;
 /**
  * Append an element after another.
  *
@@ -14182,7 +10586,6 @@ function append(elem, next) {
         parent.children.push(next);
     }
 }
-exports.append = append;
 /**
  * Prepend a child to an element.
  *
@@ -14203,7 +10606,6 @@ function prependChild(parent, child) {
         child.next = null;
     }
 }
-exports.prependChild = prependChild;
 /**
  * Prepend an element before another.
  *
@@ -14226,7 +10628,6 @@ function prepend(elem, prev) {
     prev.next = elem;
     elem.prev = prev;
 }
-exports.prepend = prepend;
 //# sourceMappingURL=manipulation.js.map
 
 /***/ }),
@@ -14237,7 +10638,12 @@ exports.prepend = prepend;
 "use strict";
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.findAll = exports.existsOne = exports.findOne = exports.findOneChild = exports.find = exports.filter = void 0;
+exports.filter = filter;
+exports.find = find;
+exports.findOneChild = findOneChild;
+exports.findOne = findOne;
+exports.existsOne = existsOne;
+exports.findAll = findAll;
 var domhandler_1 = __nccwpck_require__(4038);
 /**
  * Search a node and its children for nodes passing a test function. If `node` is not an array, it will be wrapped in one.
@@ -14254,7 +10660,6 @@ function filter(test, node, recurse, limit) {
     if (limit === void 0) { limit = Infinity; }
     return find(test, Array.isArray(node) ? node : [node], recurse, limit);
 }
-exports.filter = filter;
 /**
  * Search an array of nodes and their children for nodes passing a test function.
  *
@@ -14268,7 +10673,7 @@ exports.filter = filter;
 function find(test, nodes, recurse, limit) {
     var result = [];
     /** Stack of the arrays we are looking at. */
-    var nodeStack = [nodes];
+    var nodeStack = [Array.isArray(nodes) ? nodes : [nodes]];
     /** Stack of the indices within the arrays. */
     var indexStack = [0];
     for (;;) {
@@ -14300,7 +10705,6 @@ function find(test, nodes, recurse, limit) {
         }
     }
 }
-exports.find = find;
 /**
  * Finds the first element inside of an array that matches a test function. This is an alias for `Array.prototype.find`.
  *
@@ -14313,7 +10717,6 @@ exports.find = find;
 function findOneChild(test, nodes) {
     return nodes.find(test);
 }
-exports.findOneChild = findOneChild;
 /**
  * Finds one element in a tree that passes a test.
  *
@@ -14325,22 +10728,20 @@ exports.findOneChild = findOneChild;
  */
 function findOne(test, nodes, recurse) {
     if (recurse === void 0) { recurse = true; }
-    var elem = null;
-    for (var i = 0; i < nodes.length && !elem; i++) {
-        var node = nodes[i];
-        if (!(0, domhandler_1.isTag)(node)) {
-            continue;
+    var searchedNodes = Array.isArray(nodes) ? nodes : [nodes];
+    for (var i = 0; i < searchedNodes.length; i++) {
+        var node = searchedNodes[i];
+        if ((0, domhandler_1.isTag)(node) && test(node)) {
+            return node;
         }
-        else if (test(node)) {
-            elem = node;
-        }
-        else if (recurse && node.children.length > 0) {
-            elem = findOne(test, node.children, true);
+        if (recurse && (0, domhandler_1.hasChildren)(node) && node.children.length > 0) {
+            var found = findOne(test, node.children, true);
+            if (found)
+                return found;
         }
     }
-    return elem;
+    return null;
 }
-exports.findOne = findOne;
 /**
  * Checks if a tree of nodes contains at least one node passing a test.
  *
@@ -14350,12 +10751,11 @@ exports.findOne = findOne;
  * @returns Whether a tree of nodes contains at least one node passing the test.
  */
 function existsOne(test, nodes) {
-    return nodes.some(function (checked) {
-        return (0, domhandler_1.isTag)(checked) &&
-            (test(checked) || existsOne(test, checked.children));
+    return (Array.isArray(nodes) ? nodes : [nodes]).some(function (node) {
+        return ((0, domhandler_1.isTag)(node) && test(node)) ||
+            ((0, domhandler_1.hasChildren)(node) && existsOne(test, node.children));
     });
 }
-exports.existsOne = existsOne;
 /**
  * Search an array of nodes and their children for elements passing a test function.
  *
@@ -14368,7 +10768,7 @@ exports.existsOne = existsOne;
  */
 function findAll(test, nodes) {
     var result = [];
-    var nodeStack = [nodes];
+    var nodeStack = [Array.isArray(nodes) ? nodes : [nodes]];
     var indexStack = [0];
     for (;;) {
         if (indexStack[0] >= nodeStack[0].length) {
@@ -14382,17 +10782,14 @@ function findAll(test, nodes) {
             continue;
         }
         var elem = nodeStack[0][indexStack[0]++];
-        if (!(0, domhandler_1.isTag)(elem))
-            continue;
-        if (test(elem))
+        if ((0, domhandler_1.isTag)(elem) && test(elem))
             result.push(elem);
-        if (elem.children.length > 0) {
+        if ((0, domhandler_1.hasChildren)(elem) && elem.children.length > 0) {
             indexStack.unshift(0);
             nodeStack.unshift(elem.children);
         }
     }
 }
-exports.findAll = findAll;
 //# sourceMappingURL=querying.js.map
 
 /***/ }),
@@ -14406,7 +10803,11 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.innerText = exports.textContent = exports.getText = exports.getInnerHTML = exports.getOuterHTML = void 0;
+exports.getOuterHTML = getOuterHTML;
+exports.getInnerHTML = getInnerHTML;
+exports.getText = getText;
+exports.textContent = textContent;
+exports.innerText = innerText;
 var domhandler_1 = __nccwpck_require__(4038);
 var dom_serializer_1 = __importDefault(__nccwpck_require__(8621));
 var domelementtype_1 = __nccwpck_require__(3944);
@@ -14420,7 +10821,6 @@ var domelementtype_1 = __nccwpck_require__(3944);
 function getOuterHTML(node, options) {
     return (0, dom_serializer_1.default)(node, options);
 }
-exports.getOuterHTML = getOuterHTML;
 /**
  * @category Stringify
  * @deprecated Use the `dom-serializer` module directly.
@@ -14433,7 +10833,6 @@ function getInnerHTML(node, options) {
         ? node.children.map(function (node) { return getOuterHTML(node, options); }).join("")
         : "";
 }
-exports.getInnerHTML = getInnerHTML;
 /**
  * Get a node's inner text. Same as `textContent`, but inserts newlines for `<br>` tags. Ignores comments.
  *
@@ -14453,7 +10852,6 @@ function getText(node) {
         return node.data;
     return "";
 }
-exports.getText = getText;
 /**
  * Get a node's text content. Ignores comments.
  *
@@ -14472,7 +10870,6 @@ function textContent(node) {
         return node.data;
     return "";
 }
-exports.textContent = textContent;
 /**
  * Get a node's inner text, ignoring `<script>` and `<style>` tags. Ignores comments.
  *
@@ -14491,7 +10888,6 @@ function innerText(node) {
         return node.data;
     return "";
 }
-exports.innerText = innerText;
 //# sourceMappingURL=stringify.js.map
 
 /***/ }),
@@ -14502,7 +10898,14 @@ exports.innerText = innerText;
 "use strict";
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.prevElementSibling = exports.nextElementSibling = exports.getName = exports.hasAttrib = exports.getAttributeValue = exports.getSiblings = exports.getParent = exports.getChildren = void 0;
+exports.getChildren = getChildren;
+exports.getParent = getParent;
+exports.getSiblings = getSiblings;
+exports.getAttributeValue = getAttributeValue;
+exports.hasAttrib = hasAttrib;
+exports.getName = getName;
+exports.nextElementSibling = nextElementSibling;
+exports.prevElementSibling = prevElementSibling;
 var domhandler_1 = __nccwpck_require__(4038);
 /**
  * Get a node's children.
@@ -14514,7 +10917,6 @@ var domhandler_1 = __nccwpck_require__(4038);
 function getChildren(elem) {
     return (0, domhandler_1.hasChildren)(elem) ? elem.children : [];
 }
-exports.getChildren = getChildren;
 /**
  * Get a node's parent.
  *
@@ -14525,7 +10927,6 @@ exports.getChildren = getChildren;
 function getParent(elem) {
     return elem.parent || null;
 }
-exports.getParent = getParent;
 /**
  * Gets an elements siblings, including the element itself.
  *
@@ -14554,7 +10955,6 @@ function getSiblings(elem) {
     }
     return siblings;
 }
-exports.getSiblings = getSiblings;
 /**
  * Gets an attribute from an element.
  *
@@ -14567,7 +10967,6 @@ function getAttributeValue(elem, name) {
     var _a;
     return (_a = elem.attribs) === null || _a === void 0 ? void 0 : _a[name];
 }
-exports.getAttributeValue = getAttributeValue;
 /**
  * Checks whether an element has an attribute.
  *
@@ -14581,7 +10980,6 @@ function hasAttrib(elem, name) {
         Object.prototype.hasOwnProperty.call(elem.attribs, name) &&
         elem.attribs[name] != null);
 }
-exports.hasAttrib = hasAttrib;
 /**
  * Get the tag name of an element.
  *
@@ -14592,7 +10990,6 @@ exports.hasAttrib = hasAttrib;
 function getName(elem) {
     return elem.name;
 }
-exports.getName = getName;
 /**
  * Returns the next element sibling of a node.
  *
@@ -14608,7 +11005,6 @@ function nextElementSibling(elem) {
         (_a = next, next = _a.next);
     return next;
 }
-exports.nextElementSibling = nextElementSibling;
 /**
  * Returns the previous element sibling of a node.
  *
@@ -14624,7 +11020,6 @@ function prevElementSibling(elem) {
         (_a = prev, prev = _a.prev);
     return prev;
 }
-exports.prevElementSibling = prevElementSibling;
 //# sourceMappingURL=traversal.js.map
 
 /***/ }),
@@ -15648,1583 +12043,6 @@ Object.defineProperty(exports, "decodeHTML5", ({ enumerable: true, get: function
 Object.defineProperty(exports, "decodeHTML4Strict", ({ enumerable: true, get: function () { return decode_js_2.decodeHTMLStrict; } }));
 Object.defineProperty(exports, "decodeHTML5Strict", ({ enumerable: true, get: function () { return decode_js_2.decodeHTMLStrict; } }));
 Object.defineProperty(exports, "decodeXMLStrict", ({ enumerable: true, get: function () { return decode_js_2.decodeXML; } }));
-//# sourceMappingURL=index.js.map
-
-/***/ }),
-
-/***/ 8460:
-/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
-
-"use strict";
-
-var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    var desc = Object.getOwnPropertyDescriptor(m, k);
-    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
-      desc = { enumerable: true, get: function() { return m[k]; } };
-    }
-    Object.defineProperty(o, k2, desc);
-}) : (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    o[k2] = m[k];
-}));
-var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
-    Object.defineProperty(o, "default", { enumerable: true, value: v });
-}) : function(o, v) {
-    o["default"] = v;
-});
-var __importStar = (this && this.__importStar) || function (mod) {
-    if (mod && mod.__esModule) return mod;
-    var result = {};
-    if (mod != null) for (var k in mod) if (k !== "default" && Object.prototype.hasOwnProperty.call(mod, k)) __createBinding(result, mod, k);
-    __setModuleDefault(result, mod);
-    return result;
-};
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.Parser = void 0;
-var Tokenizer_js_1 = __importStar(__nccwpck_require__(2689));
-var decode_js_1 = __nccwpck_require__(5107);
-var formTags = new Set([
-    "input",
-    "option",
-    "optgroup",
-    "select",
-    "button",
-    "datalist",
-    "textarea",
-]);
-var pTag = new Set(["p"]);
-var tableSectionTags = new Set(["thead", "tbody"]);
-var ddtTags = new Set(["dd", "dt"]);
-var rtpTags = new Set(["rt", "rp"]);
-var openImpliesClose = new Map([
-    ["tr", new Set(["tr", "th", "td"])],
-    ["th", new Set(["th"])],
-    ["td", new Set(["thead", "th", "td"])],
-    ["body", new Set(["head", "link", "script"])],
-    ["li", new Set(["li"])],
-    ["p", pTag],
-    ["h1", pTag],
-    ["h2", pTag],
-    ["h3", pTag],
-    ["h4", pTag],
-    ["h5", pTag],
-    ["h6", pTag],
-    ["select", formTags],
-    ["input", formTags],
-    ["output", formTags],
-    ["button", formTags],
-    ["datalist", formTags],
-    ["textarea", formTags],
-    ["option", new Set(["option"])],
-    ["optgroup", new Set(["optgroup", "option"])],
-    ["dd", ddtTags],
-    ["dt", ddtTags],
-    ["address", pTag],
-    ["article", pTag],
-    ["aside", pTag],
-    ["blockquote", pTag],
-    ["details", pTag],
-    ["div", pTag],
-    ["dl", pTag],
-    ["fieldset", pTag],
-    ["figcaption", pTag],
-    ["figure", pTag],
-    ["footer", pTag],
-    ["form", pTag],
-    ["header", pTag],
-    ["hr", pTag],
-    ["main", pTag],
-    ["nav", pTag],
-    ["ol", pTag],
-    ["pre", pTag],
-    ["section", pTag],
-    ["table", pTag],
-    ["ul", pTag],
-    ["rt", rtpTags],
-    ["rp", rtpTags],
-    ["tbody", tableSectionTags],
-    ["tfoot", tableSectionTags],
-]);
-var voidElements = new Set([
-    "area",
-    "base",
-    "basefont",
-    "br",
-    "col",
-    "command",
-    "embed",
-    "frame",
-    "hr",
-    "img",
-    "input",
-    "isindex",
-    "keygen",
-    "link",
-    "meta",
-    "param",
-    "source",
-    "track",
-    "wbr",
-]);
-var foreignContextElements = new Set(["math", "svg"]);
-var htmlIntegrationElements = new Set([
-    "mi",
-    "mo",
-    "mn",
-    "ms",
-    "mtext",
-    "annotation-xml",
-    "foreignobject",
-    "desc",
-    "title",
-]);
-var reNameEnd = /\s|\//;
-var Parser = /** @class */ (function () {
-    function Parser(cbs, options) {
-        if (options === void 0) { options = {}; }
-        var _a, _b, _c, _d, _e;
-        this.options = options;
-        /** The start index of the last event. */
-        this.startIndex = 0;
-        /** The end index of the last event. */
-        this.endIndex = 0;
-        /**
-         * Store the start index of the current open tag,
-         * so we can update the start index for attributes.
-         */
-        this.openTagStart = 0;
-        this.tagname = "";
-        this.attribname = "";
-        this.attribvalue = "";
-        this.attribs = null;
-        this.stack = [];
-        this.foreignContext = [];
-        this.buffers = [];
-        this.bufferOffset = 0;
-        /** The index of the last written buffer. Used when resuming after a `pause()`. */
-        this.writeIndex = 0;
-        /** Indicates whether the parser has finished running / `.end` has been called. */
-        this.ended = false;
-        this.cbs = cbs !== null && cbs !== void 0 ? cbs : {};
-        this.lowerCaseTagNames = (_a = options.lowerCaseTags) !== null && _a !== void 0 ? _a : !options.xmlMode;
-        this.lowerCaseAttributeNames =
-            (_b = options.lowerCaseAttributeNames) !== null && _b !== void 0 ? _b : !options.xmlMode;
-        this.tokenizer = new ((_c = options.Tokenizer) !== null && _c !== void 0 ? _c : Tokenizer_js_1.default)(this.options, this);
-        (_e = (_d = this.cbs).onparserinit) === null || _e === void 0 ? void 0 : _e.call(_d, this);
-    }
-    // Tokenizer event handlers
-    /** @internal */
-    Parser.prototype.ontext = function (start, endIndex) {
-        var _a, _b;
-        var data = this.getSlice(start, endIndex);
-        this.endIndex = endIndex - 1;
-        (_b = (_a = this.cbs).ontext) === null || _b === void 0 ? void 0 : _b.call(_a, data);
-        this.startIndex = endIndex;
-    };
-    /** @internal */
-    Parser.prototype.ontextentity = function (cp) {
-        var _a, _b;
-        /*
-         * Entities can be emitted on the character, or directly after.
-         * We use the section start here to get accurate indices.
-         */
-        var index = this.tokenizer.getSectionStart();
-        this.endIndex = index - 1;
-        (_b = (_a = this.cbs).ontext) === null || _b === void 0 ? void 0 : _b.call(_a, (0, decode_js_1.fromCodePoint)(cp));
-        this.startIndex = index;
-    };
-    Parser.prototype.isVoidElement = function (name) {
-        return !this.options.xmlMode && voidElements.has(name);
-    };
-    /** @internal */
-    Parser.prototype.onopentagname = function (start, endIndex) {
-        this.endIndex = endIndex;
-        var name = this.getSlice(start, endIndex);
-        if (this.lowerCaseTagNames) {
-            name = name.toLowerCase();
-        }
-        this.emitOpenTag(name);
-    };
-    Parser.prototype.emitOpenTag = function (name) {
-        var _a, _b, _c, _d;
-        this.openTagStart = this.startIndex;
-        this.tagname = name;
-        var impliesClose = !this.options.xmlMode && openImpliesClose.get(name);
-        if (impliesClose) {
-            while (this.stack.length > 0 &&
-                impliesClose.has(this.stack[this.stack.length - 1])) {
-                var element = this.stack.pop();
-                (_b = (_a = this.cbs).onclosetag) === null || _b === void 0 ? void 0 : _b.call(_a, element, true);
-            }
-        }
-        if (!this.isVoidElement(name)) {
-            this.stack.push(name);
-            if (foreignContextElements.has(name)) {
-                this.foreignContext.push(true);
-            }
-            else if (htmlIntegrationElements.has(name)) {
-                this.foreignContext.push(false);
-            }
-        }
-        (_d = (_c = this.cbs).onopentagname) === null || _d === void 0 ? void 0 : _d.call(_c, name);
-        if (this.cbs.onopentag)
-            this.attribs = {};
-    };
-    Parser.prototype.endOpenTag = function (isImplied) {
-        var _a, _b;
-        this.startIndex = this.openTagStart;
-        if (this.attribs) {
-            (_b = (_a = this.cbs).onopentag) === null || _b === void 0 ? void 0 : _b.call(_a, this.tagname, this.attribs, isImplied);
-            this.attribs = null;
-        }
-        if (this.cbs.onclosetag && this.isVoidElement(this.tagname)) {
-            this.cbs.onclosetag(this.tagname, true);
-        }
-        this.tagname = "";
-    };
-    /** @internal */
-    Parser.prototype.onopentagend = function (endIndex) {
-        this.endIndex = endIndex;
-        this.endOpenTag(false);
-        // Set `startIndex` for next node
-        this.startIndex = endIndex + 1;
-    };
-    /** @internal */
-    Parser.prototype.onclosetag = function (start, endIndex) {
-        var _a, _b, _c, _d, _e, _f;
-        this.endIndex = endIndex;
-        var name = this.getSlice(start, endIndex);
-        if (this.lowerCaseTagNames) {
-            name = name.toLowerCase();
-        }
-        if (foreignContextElements.has(name) ||
-            htmlIntegrationElements.has(name)) {
-            this.foreignContext.pop();
-        }
-        if (!this.isVoidElement(name)) {
-            var pos = this.stack.lastIndexOf(name);
-            if (pos !== -1) {
-                if (this.cbs.onclosetag) {
-                    var count = this.stack.length - pos;
-                    while (count--) {
-                        // We know the stack has sufficient elements.
-                        this.cbs.onclosetag(this.stack.pop(), count !== 0);
-                    }
-                }
-                else
-                    this.stack.length = pos;
-            }
-            else if (!this.options.xmlMode && name === "p") {
-                // Implicit open before close
-                this.emitOpenTag("p");
-                this.closeCurrentTag(true);
-            }
-        }
-        else if (!this.options.xmlMode && name === "br") {
-            // We can't use `emitOpenTag` for implicit open, as `br` would be implicitly closed.
-            (_b = (_a = this.cbs).onopentagname) === null || _b === void 0 ? void 0 : _b.call(_a, "br");
-            (_d = (_c = this.cbs).onopentag) === null || _d === void 0 ? void 0 : _d.call(_c, "br", {}, true);
-            (_f = (_e = this.cbs).onclosetag) === null || _f === void 0 ? void 0 : _f.call(_e, "br", false);
-        }
-        // Set `startIndex` for next node
-        this.startIndex = endIndex + 1;
-    };
-    /** @internal */
-    Parser.prototype.onselfclosingtag = function (endIndex) {
-        this.endIndex = endIndex;
-        if (this.options.xmlMode ||
-            this.options.recognizeSelfClosing ||
-            this.foreignContext[this.foreignContext.length - 1]) {
-            this.closeCurrentTag(false);
-            // Set `startIndex` for next node
-            this.startIndex = endIndex + 1;
-        }
-        else {
-            // Ignore the fact that the tag is self-closing.
-            this.onopentagend(endIndex);
-        }
-    };
-    Parser.prototype.closeCurrentTag = function (isOpenImplied) {
-        var _a, _b;
-        var name = this.tagname;
-        this.endOpenTag(isOpenImplied);
-        // Self-closing tags will be on the top of the stack
-        if (this.stack[this.stack.length - 1] === name) {
-            // If the opening tag isn't implied, the closing tag has to be implied.
-            (_b = (_a = this.cbs).onclosetag) === null || _b === void 0 ? void 0 : _b.call(_a, name, !isOpenImplied);
-            this.stack.pop();
-        }
-    };
-    /** @internal */
-    Parser.prototype.onattribname = function (start, endIndex) {
-        this.startIndex = start;
-        var name = this.getSlice(start, endIndex);
-        this.attribname = this.lowerCaseAttributeNames
-            ? name.toLowerCase()
-            : name;
-    };
-    /** @internal */
-    Parser.prototype.onattribdata = function (start, endIndex) {
-        this.attribvalue += this.getSlice(start, endIndex);
-    };
-    /** @internal */
-    Parser.prototype.onattribentity = function (cp) {
-        this.attribvalue += (0, decode_js_1.fromCodePoint)(cp);
-    };
-    /** @internal */
-    Parser.prototype.onattribend = function (quote, endIndex) {
-        var _a, _b;
-        this.endIndex = endIndex;
-        (_b = (_a = this.cbs).onattribute) === null || _b === void 0 ? void 0 : _b.call(_a, this.attribname, this.attribvalue, quote === Tokenizer_js_1.QuoteType.Double
-            ? '"'
-            : quote === Tokenizer_js_1.QuoteType.Single
-                ? "'"
-                : quote === Tokenizer_js_1.QuoteType.NoValue
-                    ? undefined
-                    : null);
-        if (this.attribs &&
-            !Object.prototype.hasOwnProperty.call(this.attribs, this.attribname)) {
-            this.attribs[this.attribname] = this.attribvalue;
-        }
-        this.attribvalue = "";
-    };
-    Parser.prototype.getInstructionName = function (value) {
-        var index = value.search(reNameEnd);
-        var name = index < 0 ? value : value.substr(0, index);
-        if (this.lowerCaseTagNames) {
-            name = name.toLowerCase();
-        }
-        return name;
-    };
-    /** @internal */
-    Parser.prototype.ondeclaration = function (start, endIndex) {
-        this.endIndex = endIndex;
-        var value = this.getSlice(start, endIndex);
-        if (this.cbs.onprocessinginstruction) {
-            var name = this.getInstructionName(value);
-            this.cbs.onprocessinginstruction("!".concat(name), "!".concat(value));
-        }
-        // Set `startIndex` for next node
-        this.startIndex = endIndex + 1;
-    };
-    /** @internal */
-    Parser.prototype.onprocessinginstruction = function (start, endIndex) {
-        this.endIndex = endIndex;
-        var value = this.getSlice(start, endIndex);
-        if (this.cbs.onprocessinginstruction) {
-            var name = this.getInstructionName(value);
-            this.cbs.onprocessinginstruction("?".concat(name), "?".concat(value));
-        }
-        // Set `startIndex` for next node
-        this.startIndex = endIndex + 1;
-    };
-    /** @internal */
-    Parser.prototype.oncomment = function (start, endIndex, offset) {
-        var _a, _b, _c, _d;
-        this.endIndex = endIndex;
-        (_b = (_a = this.cbs).oncomment) === null || _b === void 0 ? void 0 : _b.call(_a, this.getSlice(start, endIndex - offset));
-        (_d = (_c = this.cbs).oncommentend) === null || _d === void 0 ? void 0 : _d.call(_c);
-        // Set `startIndex` for next node
-        this.startIndex = endIndex + 1;
-    };
-    /** @internal */
-    Parser.prototype.oncdata = function (start, endIndex, offset) {
-        var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k;
-        this.endIndex = endIndex;
-        var value = this.getSlice(start, endIndex - offset);
-        if (this.options.xmlMode || this.options.recognizeCDATA) {
-            (_b = (_a = this.cbs).oncdatastart) === null || _b === void 0 ? void 0 : _b.call(_a);
-            (_d = (_c = this.cbs).ontext) === null || _d === void 0 ? void 0 : _d.call(_c, value);
-            (_f = (_e = this.cbs).oncdataend) === null || _f === void 0 ? void 0 : _f.call(_e);
-        }
-        else {
-            (_h = (_g = this.cbs).oncomment) === null || _h === void 0 ? void 0 : _h.call(_g, "[CDATA[".concat(value, "]]"));
-            (_k = (_j = this.cbs).oncommentend) === null || _k === void 0 ? void 0 : _k.call(_j);
-        }
-        // Set `startIndex` for next node
-        this.startIndex = endIndex + 1;
-    };
-    /** @internal */
-    Parser.prototype.onend = function () {
-        var _a, _b;
-        if (this.cbs.onclosetag) {
-            // Set the end index for all remaining tags
-            this.endIndex = this.startIndex;
-            for (var index = this.stack.length; index > 0; this.cbs.onclosetag(this.stack[--index], true))
-                ;
-        }
-        (_b = (_a = this.cbs).onend) === null || _b === void 0 ? void 0 : _b.call(_a);
-    };
-    /**
-     * Resets the parser to a blank state, ready to parse a new HTML document
-     */
-    Parser.prototype.reset = function () {
-        var _a, _b, _c, _d;
-        (_b = (_a = this.cbs).onreset) === null || _b === void 0 ? void 0 : _b.call(_a);
-        this.tokenizer.reset();
-        this.tagname = "";
-        this.attribname = "";
-        this.attribs = null;
-        this.stack.length = 0;
-        this.startIndex = 0;
-        this.endIndex = 0;
-        (_d = (_c = this.cbs).onparserinit) === null || _d === void 0 ? void 0 : _d.call(_c, this);
-        this.buffers.length = 0;
-        this.bufferOffset = 0;
-        this.writeIndex = 0;
-        this.ended = false;
-    };
-    /**
-     * Resets the parser, then parses a complete document and
-     * pushes it to the handler.
-     *
-     * @param data Document to parse.
-     */
-    Parser.prototype.parseComplete = function (data) {
-        this.reset();
-        this.end(data);
-    };
-    Parser.prototype.getSlice = function (start, end) {
-        while (start - this.bufferOffset >= this.buffers[0].length) {
-            this.shiftBuffer();
-        }
-        var slice = this.buffers[0].slice(start - this.bufferOffset, end - this.bufferOffset);
-        while (end - this.bufferOffset > this.buffers[0].length) {
-            this.shiftBuffer();
-            slice += this.buffers[0].slice(0, end - this.bufferOffset);
-        }
-        return slice;
-    };
-    Parser.prototype.shiftBuffer = function () {
-        this.bufferOffset += this.buffers[0].length;
-        this.writeIndex--;
-        this.buffers.shift();
-    };
-    /**
-     * Parses a chunk of data and calls the corresponding callbacks.
-     *
-     * @param chunk Chunk to parse.
-     */
-    Parser.prototype.write = function (chunk) {
-        var _a, _b;
-        if (this.ended) {
-            (_b = (_a = this.cbs).onerror) === null || _b === void 0 ? void 0 : _b.call(_a, new Error(".write() after done!"));
-            return;
-        }
-        this.buffers.push(chunk);
-        if (this.tokenizer.running) {
-            this.tokenizer.write(chunk);
-            this.writeIndex++;
-        }
-    };
-    /**
-     * Parses the end of the buffer and clears the stack, calls onend.
-     *
-     * @param chunk Optional final chunk to parse.
-     */
-    Parser.prototype.end = function (chunk) {
-        var _a, _b;
-        if (this.ended) {
-            (_b = (_a = this.cbs).onerror) === null || _b === void 0 ? void 0 : _b.call(_a, new Error(".end() after done!"));
-            return;
-        }
-        if (chunk)
-            this.write(chunk);
-        this.ended = true;
-        this.tokenizer.end();
-    };
-    /**
-     * Pauses parsing. The parser won't emit events until `resume` is called.
-     */
-    Parser.prototype.pause = function () {
-        this.tokenizer.pause();
-    };
-    /**
-     * Resumes parsing after `pause` was called.
-     */
-    Parser.prototype.resume = function () {
-        this.tokenizer.resume();
-        while (this.tokenizer.running &&
-            this.writeIndex < this.buffers.length) {
-            this.tokenizer.write(this.buffers[this.writeIndex++]);
-        }
-        if (this.ended)
-            this.tokenizer.end();
-    };
-    /**
-     * Alias of `write`, for backwards compatibility.
-     *
-     * @param chunk Chunk to parse.
-     * @deprecated
-     */
-    Parser.prototype.parseChunk = function (chunk) {
-        this.write(chunk);
-    };
-    /**
-     * Alias of `end`, for backwards compatibility.
-     *
-     * @param chunk Optional final chunk to parse.
-     * @deprecated
-     */
-    Parser.prototype.done = function (chunk) {
-        this.end(chunk);
-    };
-    return Parser;
-}());
-exports.Parser = Parser;
-//# sourceMappingURL=Parser.js.map
-
-/***/ }),
-
-/***/ 2689:
-/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
-
-"use strict";
-
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.QuoteType = void 0;
-var decode_js_1 = __nccwpck_require__(5107);
-var CharCodes;
-(function (CharCodes) {
-    CharCodes[CharCodes["Tab"] = 9] = "Tab";
-    CharCodes[CharCodes["NewLine"] = 10] = "NewLine";
-    CharCodes[CharCodes["FormFeed"] = 12] = "FormFeed";
-    CharCodes[CharCodes["CarriageReturn"] = 13] = "CarriageReturn";
-    CharCodes[CharCodes["Space"] = 32] = "Space";
-    CharCodes[CharCodes["ExclamationMark"] = 33] = "ExclamationMark";
-    CharCodes[CharCodes["Number"] = 35] = "Number";
-    CharCodes[CharCodes["Amp"] = 38] = "Amp";
-    CharCodes[CharCodes["SingleQuote"] = 39] = "SingleQuote";
-    CharCodes[CharCodes["DoubleQuote"] = 34] = "DoubleQuote";
-    CharCodes[CharCodes["Dash"] = 45] = "Dash";
-    CharCodes[CharCodes["Slash"] = 47] = "Slash";
-    CharCodes[CharCodes["Zero"] = 48] = "Zero";
-    CharCodes[CharCodes["Nine"] = 57] = "Nine";
-    CharCodes[CharCodes["Semi"] = 59] = "Semi";
-    CharCodes[CharCodes["Lt"] = 60] = "Lt";
-    CharCodes[CharCodes["Eq"] = 61] = "Eq";
-    CharCodes[CharCodes["Gt"] = 62] = "Gt";
-    CharCodes[CharCodes["Questionmark"] = 63] = "Questionmark";
-    CharCodes[CharCodes["UpperA"] = 65] = "UpperA";
-    CharCodes[CharCodes["LowerA"] = 97] = "LowerA";
-    CharCodes[CharCodes["UpperF"] = 70] = "UpperF";
-    CharCodes[CharCodes["LowerF"] = 102] = "LowerF";
-    CharCodes[CharCodes["UpperZ"] = 90] = "UpperZ";
-    CharCodes[CharCodes["LowerZ"] = 122] = "LowerZ";
-    CharCodes[CharCodes["LowerX"] = 120] = "LowerX";
-    CharCodes[CharCodes["OpeningSquareBracket"] = 91] = "OpeningSquareBracket";
-})(CharCodes || (CharCodes = {}));
-/** All the states the tokenizer can be in. */
-var State;
-(function (State) {
-    State[State["Text"] = 1] = "Text";
-    State[State["BeforeTagName"] = 2] = "BeforeTagName";
-    State[State["InTagName"] = 3] = "InTagName";
-    State[State["InSelfClosingTag"] = 4] = "InSelfClosingTag";
-    State[State["BeforeClosingTagName"] = 5] = "BeforeClosingTagName";
-    State[State["InClosingTagName"] = 6] = "InClosingTagName";
-    State[State["AfterClosingTagName"] = 7] = "AfterClosingTagName";
-    // Attributes
-    State[State["BeforeAttributeName"] = 8] = "BeforeAttributeName";
-    State[State["InAttributeName"] = 9] = "InAttributeName";
-    State[State["AfterAttributeName"] = 10] = "AfterAttributeName";
-    State[State["BeforeAttributeValue"] = 11] = "BeforeAttributeValue";
-    State[State["InAttributeValueDq"] = 12] = "InAttributeValueDq";
-    State[State["InAttributeValueSq"] = 13] = "InAttributeValueSq";
-    State[State["InAttributeValueNq"] = 14] = "InAttributeValueNq";
-    // Declarations
-    State[State["BeforeDeclaration"] = 15] = "BeforeDeclaration";
-    State[State["InDeclaration"] = 16] = "InDeclaration";
-    // Processing instructions
-    State[State["InProcessingInstruction"] = 17] = "InProcessingInstruction";
-    // Comments & CDATA
-    State[State["BeforeComment"] = 18] = "BeforeComment";
-    State[State["CDATASequence"] = 19] = "CDATASequence";
-    State[State["InSpecialComment"] = 20] = "InSpecialComment";
-    State[State["InCommentLike"] = 21] = "InCommentLike";
-    // Special tags
-    State[State["BeforeSpecialS"] = 22] = "BeforeSpecialS";
-    State[State["SpecialStartSequence"] = 23] = "SpecialStartSequence";
-    State[State["InSpecialTag"] = 24] = "InSpecialTag";
-    State[State["BeforeEntity"] = 25] = "BeforeEntity";
-    State[State["BeforeNumericEntity"] = 26] = "BeforeNumericEntity";
-    State[State["InNamedEntity"] = 27] = "InNamedEntity";
-    State[State["InNumericEntity"] = 28] = "InNumericEntity";
-    State[State["InHexEntity"] = 29] = "InHexEntity";
-})(State || (State = {}));
-function isWhitespace(c) {
-    return (c === CharCodes.Space ||
-        c === CharCodes.NewLine ||
-        c === CharCodes.Tab ||
-        c === CharCodes.FormFeed ||
-        c === CharCodes.CarriageReturn);
-}
-function isEndOfTagSection(c) {
-    return c === CharCodes.Slash || c === CharCodes.Gt || isWhitespace(c);
-}
-function isNumber(c) {
-    return c >= CharCodes.Zero && c <= CharCodes.Nine;
-}
-function isASCIIAlpha(c) {
-    return ((c >= CharCodes.LowerA && c <= CharCodes.LowerZ) ||
-        (c >= CharCodes.UpperA && c <= CharCodes.UpperZ));
-}
-function isHexDigit(c) {
-    return ((c >= CharCodes.UpperA && c <= CharCodes.UpperF) ||
-        (c >= CharCodes.LowerA && c <= CharCodes.LowerF));
-}
-var QuoteType;
-(function (QuoteType) {
-    QuoteType[QuoteType["NoValue"] = 0] = "NoValue";
-    QuoteType[QuoteType["Unquoted"] = 1] = "Unquoted";
-    QuoteType[QuoteType["Single"] = 2] = "Single";
-    QuoteType[QuoteType["Double"] = 3] = "Double";
-})(QuoteType = exports.QuoteType || (exports.QuoteType = {}));
-/**
- * Sequences used to match longer strings.
- *
- * We don't have `Script`, `Style`, or `Title` here. Instead, we re-use the *End
- * sequences with an increased offset.
- */
-var Sequences = {
-    Cdata: new Uint8Array([0x43, 0x44, 0x41, 0x54, 0x41, 0x5b]),
-    CdataEnd: new Uint8Array([0x5d, 0x5d, 0x3e]),
-    CommentEnd: new Uint8Array([0x2d, 0x2d, 0x3e]),
-    ScriptEnd: new Uint8Array([0x3c, 0x2f, 0x73, 0x63, 0x72, 0x69, 0x70, 0x74]),
-    StyleEnd: new Uint8Array([0x3c, 0x2f, 0x73, 0x74, 0x79, 0x6c, 0x65]),
-    TitleEnd: new Uint8Array([0x3c, 0x2f, 0x74, 0x69, 0x74, 0x6c, 0x65]), // `</title`
-};
-var Tokenizer = /** @class */ (function () {
-    function Tokenizer(_a, cbs) {
-        var _b = _a.xmlMode, xmlMode = _b === void 0 ? false : _b, _c = _a.decodeEntities, decodeEntities = _c === void 0 ? true : _c;
-        this.cbs = cbs;
-        /** The current state the tokenizer is in. */
-        this.state = State.Text;
-        /** The read buffer. */
-        this.buffer = "";
-        /** The beginning of the section that is currently being read. */
-        this.sectionStart = 0;
-        /** The index within the buffer that we are currently looking at. */
-        this.index = 0;
-        /** Some behavior, eg. when decoding entities, is done while we are in another state. This keeps track of the other state type. */
-        this.baseState = State.Text;
-        /** For special parsing behavior inside of script and style tags. */
-        this.isSpecial = false;
-        /** Indicates whether the tokenizer has been paused. */
-        this.running = true;
-        /** The offset of the current buffer. */
-        this.offset = 0;
-        this.currentSequence = undefined;
-        this.sequenceIndex = 0;
-        this.trieIndex = 0;
-        this.trieCurrent = 0;
-        /** For named entities, the index of the value. For numeric entities, the code point. */
-        this.entityResult = 0;
-        this.entityExcess = 0;
-        this.xmlMode = xmlMode;
-        this.decodeEntities = decodeEntities;
-        this.entityTrie = xmlMode ? decode_js_1.xmlDecodeTree : decode_js_1.htmlDecodeTree;
-    }
-    Tokenizer.prototype.reset = function () {
-        this.state = State.Text;
-        this.buffer = "";
-        this.sectionStart = 0;
-        this.index = 0;
-        this.baseState = State.Text;
-        this.currentSequence = undefined;
-        this.running = true;
-        this.offset = 0;
-    };
-    Tokenizer.prototype.write = function (chunk) {
-        this.offset += this.buffer.length;
-        this.buffer = chunk;
-        this.parse();
-    };
-    Tokenizer.prototype.end = function () {
-        if (this.running)
-            this.finish();
-    };
-    Tokenizer.prototype.pause = function () {
-        this.running = false;
-    };
-    Tokenizer.prototype.resume = function () {
-        this.running = true;
-        if (this.index < this.buffer.length + this.offset) {
-            this.parse();
-        }
-    };
-    /**
-     * The current index within all of the written data.
-     */
-    Tokenizer.prototype.getIndex = function () {
-        return this.index;
-    };
-    /**
-     * The start of the current section.
-     */
-    Tokenizer.prototype.getSectionStart = function () {
-        return this.sectionStart;
-    };
-    Tokenizer.prototype.stateText = function (c) {
-        if (c === CharCodes.Lt ||
-            (!this.decodeEntities && this.fastForwardTo(CharCodes.Lt))) {
-            if (this.index > this.sectionStart) {
-                this.cbs.ontext(this.sectionStart, this.index);
-            }
-            this.state = State.BeforeTagName;
-            this.sectionStart = this.index;
-        }
-        else if (this.decodeEntities && c === CharCodes.Amp) {
-            this.state = State.BeforeEntity;
-        }
-    };
-    Tokenizer.prototype.stateSpecialStartSequence = function (c) {
-        var isEnd = this.sequenceIndex === this.currentSequence.length;
-        var isMatch = isEnd
-            ? // If we are at the end of the sequence, make sure the tag name has ended
-                isEndOfTagSection(c)
-            : // Otherwise, do a case-insensitive comparison
-                (c | 0x20) === this.currentSequence[this.sequenceIndex];
-        if (!isMatch) {
-            this.isSpecial = false;
-        }
-        else if (!isEnd) {
-            this.sequenceIndex++;
-            return;
-        }
-        this.sequenceIndex = 0;
-        this.state = State.InTagName;
-        this.stateInTagName(c);
-    };
-    /** Look for an end tag. For <title> tags, also decode entities. */
-    Tokenizer.prototype.stateInSpecialTag = function (c) {
-        if (this.sequenceIndex === this.currentSequence.length) {
-            if (c === CharCodes.Gt || isWhitespace(c)) {
-                var endOfText = this.index - this.currentSequence.length;
-                if (this.sectionStart < endOfText) {
-                    // Spoof the index so that reported locations match up.
-                    var actualIndex = this.index;
-                    this.index = endOfText;
-                    this.cbs.ontext(this.sectionStart, endOfText);
-                    this.index = actualIndex;
-                }
-                this.isSpecial = false;
-                this.sectionStart = endOfText + 2; // Skip over the `</`
-                this.stateInClosingTagName(c);
-                return; // We are done; skip the rest of the function.
-            }
-            this.sequenceIndex = 0;
-        }
-        if ((c | 0x20) === this.currentSequence[this.sequenceIndex]) {
-            this.sequenceIndex += 1;
-        }
-        else if (this.sequenceIndex === 0) {
-            if (this.currentSequence === Sequences.TitleEnd) {
-                // We have to parse entities in <title> tags.
-                if (this.decodeEntities && c === CharCodes.Amp) {
-                    this.state = State.BeforeEntity;
-                }
-            }
-            else if (this.fastForwardTo(CharCodes.Lt)) {
-                // Outside of <title> tags, we can fast-forward.
-                this.sequenceIndex = 1;
-            }
-        }
-        else {
-            // If we see a `<`, set the sequence index to 1; useful for eg. `<</script>`.
-            this.sequenceIndex = Number(c === CharCodes.Lt);
-        }
-    };
-    Tokenizer.prototype.stateCDATASequence = function (c) {
-        if (c === Sequences.Cdata[this.sequenceIndex]) {
-            if (++this.sequenceIndex === Sequences.Cdata.length) {
-                this.state = State.InCommentLike;
-                this.currentSequence = Sequences.CdataEnd;
-                this.sequenceIndex = 0;
-                this.sectionStart = this.index + 1;
-            }
-        }
-        else {
-            this.sequenceIndex = 0;
-            this.state = State.InDeclaration;
-            this.stateInDeclaration(c); // Reconsume the character
-        }
-    };
-    /**
-     * When we wait for one specific character, we can speed things up
-     * by skipping through the buffer until we find it.
-     *
-     * @returns Whether the character was found.
-     */
-    Tokenizer.prototype.fastForwardTo = function (c) {
-        while (++this.index < this.buffer.length + this.offset) {
-            if (this.buffer.charCodeAt(this.index - this.offset) === c) {
-                return true;
-            }
-        }
-        /*
-         * We increment the index at the end of the `parse` loop,
-         * so set it to `buffer.length - 1` here.
-         *
-         * TODO: Refactor `parse` to increment index before calling states.
-         */
-        this.index = this.buffer.length + this.offset - 1;
-        return false;
-    };
-    /**
-     * Comments and CDATA end with `-->` and `]]>`.
-     *
-     * Their common qualities are:
-     * - Their end sequences have a distinct character they start with.
-     * - That character is then repeated, so we have to check multiple repeats.
-     * - All characters but the start character of the sequence can be skipped.
-     */
-    Tokenizer.prototype.stateInCommentLike = function (c) {
-        if (c === this.currentSequence[this.sequenceIndex]) {
-            if (++this.sequenceIndex === this.currentSequence.length) {
-                if (this.currentSequence === Sequences.CdataEnd) {
-                    this.cbs.oncdata(this.sectionStart, this.index, 2);
-                }
-                else {
-                    this.cbs.oncomment(this.sectionStart, this.index, 2);
-                }
-                this.sequenceIndex = 0;
-                this.sectionStart = this.index + 1;
-                this.state = State.Text;
-            }
-        }
-        else if (this.sequenceIndex === 0) {
-            // Fast-forward to the first character of the sequence
-            if (this.fastForwardTo(this.currentSequence[0])) {
-                this.sequenceIndex = 1;
-            }
-        }
-        else if (c !== this.currentSequence[this.sequenceIndex - 1]) {
-            // Allow long sequences, eg. --->, ]]]>
-            this.sequenceIndex = 0;
-        }
-    };
-    /**
-     * HTML only allows ASCII alpha characters (a-z and A-Z) at the beginning of a tag name.
-     *
-     * XML allows a lot more characters here (@see https://www.w3.org/TR/REC-xml/#NT-NameStartChar).
-     * We allow anything that wouldn't end the tag.
-     */
-    Tokenizer.prototype.isTagStartChar = function (c) {
-        return this.xmlMode ? !isEndOfTagSection(c) : isASCIIAlpha(c);
-    };
-    Tokenizer.prototype.startSpecial = function (sequence, offset) {
-        this.isSpecial = true;
-        this.currentSequence = sequence;
-        this.sequenceIndex = offset;
-        this.state = State.SpecialStartSequence;
-    };
-    Tokenizer.prototype.stateBeforeTagName = function (c) {
-        if (c === CharCodes.ExclamationMark) {
-            this.state = State.BeforeDeclaration;
-            this.sectionStart = this.index + 1;
-        }
-        else if (c === CharCodes.Questionmark) {
-            this.state = State.InProcessingInstruction;
-            this.sectionStart = this.index + 1;
-        }
-        else if (this.isTagStartChar(c)) {
-            var lower = c | 0x20;
-            this.sectionStart = this.index;
-            if (!this.xmlMode && lower === Sequences.TitleEnd[2]) {
-                this.startSpecial(Sequences.TitleEnd, 3);
-            }
-            else {
-                this.state =
-                    !this.xmlMode && lower === Sequences.ScriptEnd[2]
-                        ? State.BeforeSpecialS
-                        : State.InTagName;
-            }
-        }
-        else if (c === CharCodes.Slash) {
-            this.state = State.BeforeClosingTagName;
-        }
-        else {
-            this.state = State.Text;
-            this.stateText(c);
-        }
-    };
-    Tokenizer.prototype.stateInTagName = function (c) {
-        if (isEndOfTagSection(c)) {
-            this.cbs.onopentagname(this.sectionStart, this.index);
-            this.sectionStart = -1;
-            this.state = State.BeforeAttributeName;
-            this.stateBeforeAttributeName(c);
-        }
-    };
-    Tokenizer.prototype.stateBeforeClosingTagName = function (c) {
-        if (isWhitespace(c)) {
-            // Ignore
-        }
-        else if (c === CharCodes.Gt) {
-            this.state = State.Text;
-        }
-        else {
-            this.state = this.isTagStartChar(c)
-                ? State.InClosingTagName
-                : State.InSpecialComment;
-            this.sectionStart = this.index;
-        }
-    };
-    Tokenizer.prototype.stateInClosingTagName = function (c) {
-        if (c === CharCodes.Gt || isWhitespace(c)) {
-            this.cbs.onclosetag(this.sectionStart, this.index);
-            this.sectionStart = -1;
-            this.state = State.AfterClosingTagName;
-            this.stateAfterClosingTagName(c);
-        }
-    };
-    Tokenizer.prototype.stateAfterClosingTagName = function (c) {
-        // Skip everything until ">"
-        if (c === CharCodes.Gt || this.fastForwardTo(CharCodes.Gt)) {
-            this.state = State.Text;
-            this.baseState = State.Text;
-            this.sectionStart = this.index + 1;
-        }
-    };
-    Tokenizer.prototype.stateBeforeAttributeName = function (c) {
-        if (c === CharCodes.Gt) {
-            this.cbs.onopentagend(this.index);
-            if (this.isSpecial) {
-                this.state = State.InSpecialTag;
-                this.sequenceIndex = 0;
-            }
-            else {
-                this.state = State.Text;
-            }
-            this.baseState = this.state;
-            this.sectionStart = this.index + 1;
-        }
-        else if (c === CharCodes.Slash) {
-            this.state = State.InSelfClosingTag;
-        }
-        else if (!isWhitespace(c)) {
-            this.state = State.InAttributeName;
-            this.sectionStart = this.index;
-        }
-    };
-    Tokenizer.prototype.stateInSelfClosingTag = function (c) {
-        if (c === CharCodes.Gt) {
-            this.cbs.onselfclosingtag(this.index);
-            this.state = State.Text;
-            this.baseState = State.Text;
-            this.sectionStart = this.index + 1;
-            this.isSpecial = false; // Reset special state, in case of self-closing special tags
-        }
-        else if (!isWhitespace(c)) {
-            this.state = State.BeforeAttributeName;
-            this.stateBeforeAttributeName(c);
-        }
-    };
-    Tokenizer.prototype.stateInAttributeName = function (c) {
-        if (c === CharCodes.Eq || isEndOfTagSection(c)) {
-            this.cbs.onattribname(this.sectionStart, this.index);
-            this.sectionStart = -1;
-            this.state = State.AfterAttributeName;
-            this.stateAfterAttributeName(c);
-        }
-    };
-    Tokenizer.prototype.stateAfterAttributeName = function (c) {
-        if (c === CharCodes.Eq) {
-            this.state = State.BeforeAttributeValue;
-        }
-        else if (c === CharCodes.Slash || c === CharCodes.Gt) {
-            this.cbs.onattribend(QuoteType.NoValue, this.index);
-            this.state = State.BeforeAttributeName;
-            this.stateBeforeAttributeName(c);
-        }
-        else if (!isWhitespace(c)) {
-            this.cbs.onattribend(QuoteType.NoValue, this.index);
-            this.state = State.InAttributeName;
-            this.sectionStart = this.index;
-        }
-    };
-    Tokenizer.prototype.stateBeforeAttributeValue = function (c) {
-        if (c === CharCodes.DoubleQuote) {
-            this.state = State.InAttributeValueDq;
-            this.sectionStart = this.index + 1;
-        }
-        else if (c === CharCodes.SingleQuote) {
-            this.state = State.InAttributeValueSq;
-            this.sectionStart = this.index + 1;
-        }
-        else if (!isWhitespace(c)) {
-            this.sectionStart = this.index;
-            this.state = State.InAttributeValueNq;
-            this.stateInAttributeValueNoQuotes(c); // Reconsume token
-        }
-    };
-    Tokenizer.prototype.handleInAttributeValue = function (c, quote) {
-        if (c === quote ||
-            (!this.decodeEntities && this.fastForwardTo(quote))) {
-            this.cbs.onattribdata(this.sectionStart, this.index);
-            this.sectionStart = -1;
-            this.cbs.onattribend(quote === CharCodes.DoubleQuote
-                ? QuoteType.Double
-                : QuoteType.Single, this.index);
-            this.state = State.BeforeAttributeName;
-        }
-        else if (this.decodeEntities && c === CharCodes.Amp) {
-            this.baseState = this.state;
-            this.state = State.BeforeEntity;
-        }
-    };
-    Tokenizer.prototype.stateInAttributeValueDoubleQuotes = function (c) {
-        this.handleInAttributeValue(c, CharCodes.DoubleQuote);
-    };
-    Tokenizer.prototype.stateInAttributeValueSingleQuotes = function (c) {
-        this.handleInAttributeValue(c, CharCodes.SingleQuote);
-    };
-    Tokenizer.prototype.stateInAttributeValueNoQuotes = function (c) {
-        if (isWhitespace(c) || c === CharCodes.Gt) {
-            this.cbs.onattribdata(this.sectionStart, this.index);
-            this.sectionStart = -1;
-            this.cbs.onattribend(QuoteType.Unquoted, this.index);
-            this.state = State.BeforeAttributeName;
-            this.stateBeforeAttributeName(c);
-        }
-        else if (this.decodeEntities && c === CharCodes.Amp) {
-            this.baseState = this.state;
-            this.state = State.BeforeEntity;
-        }
-    };
-    Tokenizer.prototype.stateBeforeDeclaration = function (c) {
-        if (c === CharCodes.OpeningSquareBracket) {
-            this.state = State.CDATASequence;
-            this.sequenceIndex = 0;
-        }
-        else {
-            this.state =
-                c === CharCodes.Dash
-                    ? State.BeforeComment
-                    : State.InDeclaration;
-        }
-    };
-    Tokenizer.prototype.stateInDeclaration = function (c) {
-        if (c === CharCodes.Gt || this.fastForwardTo(CharCodes.Gt)) {
-            this.cbs.ondeclaration(this.sectionStart, this.index);
-            this.state = State.Text;
-            this.sectionStart = this.index + 1;
-        }
-    };
-    Tokenizer.prototype.stateInProcessingInstruction = function (c) {
-        if (c === CharCodes.Gt || this.fastForwardTo(CharCodes.Gt)) {
-            this.cbs.onprocessinginstruction(this.sectionStart, this.index);
-            this.state = State.Text;
-            this.sectionStart = this.index + 1;
-        }
-    };
-    Tokenizer.prototype.stateBeforeComment = function (c) {
-        if (c === CharCodes.Dash) {
-            this.state = State.InCommentLike;
-            this.currentSequence = Sequences.CommentEnd;
-            // Allow short comments (eg. <!-->)
-            this.sequenceIndex = 2;
-            this.sectionStart = this.index + 1;
-        }
-        else {
-            this.state = State.InDeclaration;
-        }
-    };
-    Tokenizer.prototype.stateInSpecialComment = function (c) {
-        if (c === CharCodes.Gt || this.fastForwardTo(CharCodes.Gt)) {
-            this.cbs.oncomment(this.sectionStart, this.index, 0);
-            this.state = State.Text;
-            this.sectionStart = this.index + 1;
-        }
-    };
-    Tokenizer.prototype.stateBeforeSpecialS = function (c) {
-        var lower = c | 0x20;
-        if (lower === Sequences.ScriptEnd[3]) {
-            this.startSpecial(Sequences.ScriptEnd, 4);
-        }
-        else if (lower === Sequences.StyleEnd[3]) {
-            this.startSpecial(Sequences.StyleEnd, 4);
-        }
-        else {
-            this.state = State.InTagName;
-            this.stateInTagName(c); // Consume the token again
-        }
-    };
-    Tokenizer.prototype.stateBeforeEntity = function (c) {
-        // Start excess with 1 to include the '&'
-        this.entityExcess = 1;
-        this.entityResult = 0;
-        if (c === CharCodes.Number) {
-            this.state = State.BeforeNumericEntity;
-        }
-        else if (c === CharCodes.Amp) {
-            // We have two `&` characters in a row. Stay in the current state.
-        }
-        else {
-            this.trieIndex = 0;
-            this.trieCurrent = this.entityTrie[0];
-            this.state = State.InNamedEntity;
-            this.stateInNamedEntity(c);
-        }
-    };
-    Tokenizer.prototype.stateInNamedEntity = function (c) {
-        this.entityExcess += 1;
-        this.trieIndex = (0, decode_js_1.determineBranch)(this.entityTrie, this.trieCurrent, this.trieIndex + 1, c);
-        if (this.trieIndex < 0) {
-            this.emitNamedEntity();
-            this.index--;
-            return;
-        }
-        this.trieCurrent = this.entityTrie[this.trieIndex];
-        var masked = this.trieCurrent & decode_js_1.BinTrieFlags.VALUE_LENGTH;
-        // If the branch is a value, store it and continue
-        if (masked) {
-            // The mask is the number of bytes of the value, including the current byte.
-            var valueLength = (masked >> 14) - 1;
-            // If we have a legacy entity while parsing strictly, just skip the number of bytes
-            if (!this.allowLegacyEntity() && c !== CharCodes.Semi) {
-                this.trieIndex += valueLength;
-            }
-            else {
-                // Add 1 as we have already incremented the excess
-                var entityStart = this.index - this.entityExcess + 1;
-                if (entityStart > this.sectionStart) {
-                    this.emitPartial(this.sectionStart, entityStart);
-                }
-                // If this is a surrogate pair, consume the next two bytes
-                this.entityResult = this.trieIndex;
-                this.trieIndex += valueLength;
-                this.entityExcess = 0;
-                this.sectionStart = this.index + 1;
-                if (valueLength === 0) {
-                    this.emitNamedEntity();
-                }
-            }
-        }
-    };
-    Tokenizer.prototype.emitNamedEntity = function () {
-        this.state = this.baseState;
-        if (this.entityResult === 0) {
-            return;
-        }
-        var valueLength = (this.entityTrie[this.entityResult] & decode_js_1.BinTrieFlags.VALUE_LENGTH) >>
-            14;
-        switch (valueLength) {
-            case 1: {
-                this.emitCodePoint(this.entityTrie[this.entityResult] &
-                    ~decode_js_1.BinTrieFlags.VALUE_LENGTH);
-                break;
-            }
-            case 2: {
-                this.emitCodePoint(this.entityTrie[this.entityResult + 1]);
-                break;
-            }
-            case 3: {
-                this.emitCodePoint(this.entityTrie[this.entityResult + 1]);
-                this.emitCodePoint(this.entityTrie[this.entityResult + 2]);
-            }
-        }
-    };
-    Tokenizer.prototype.stateBeforeNumericEntity = function (c) {
-        if ((c | 0x20) === CharCodes.LowerX) {
-            this.entityExcess++;
-            this.state = State.InHexEntity;
-        }
-        else {
-            this.state = State.InNumericEntity;
-            this.stateInNumericEntity(c);
-        }
-    };
-    Tokenizer.prototype.emitNumericEntity = function (strict) {
-        var entityStart = this.index - this.entityExcess - 1;
-        var numberStart = entityStart + 2 + Number(this.state === State.InHexEntity);
-        if (numberStart !== this.index) {
-            // Emit leading data if any
-            if (entityStart > this.sectionStart) {
-                this.emitPartial(this.sectionStart, entityStart);
-            }
-            this.sectionStart = this.index + Number(strict);
-            this.emitCodePoint((0, decode_js_1.replaceCodePoint)(this.entityResult));
-        }
-        this.state = this.baseState;
-    };
-    Tokenizer.prototype.stateInNumericEntity = function (c) {
-        if (c === CharCodes.Semi) {
-            this.emitNumericEntity(true);
-        }
-        else if (isNumber(c)) {
-            this.entityResult = this.entityResult * 10 + (c - CharCodes.Zero);
-            this.entityExcess++;
-        }
-        else {
-            if (this.allowLegacyEntity()) {
-                this.emitNumericEntity(false);
-            }
-            else {
-                this.state = this.baseState;
-            }
-            this.index--;
-        }
-    };
-    Tokenizer.prototype.stateInHexEntity = function (c) {
-        if (c === CharCodes.Semi) {
-            this.emitNumericEntity(true);
-        }
-        else if (isNumber(c)) {
-            this.entityResult = this.entityResult * 16 + (c - CharCodes.Zero);
-            this.entityExcess++;
-        }
-        else if (isHexDigit(c)) {
-            this.entityResult =
-                this.entityResult * 16 + ((c | 0x20) - CharCodes.LowerA + 10);
-            this.entityExcess++;
-        }
-        else {
-            if (this.allowLegacyEntity()) {
-                this.emitNumericEntity(false);
-            }
-            else {
-                this.state = this.baseState;
-            }
-            this.index--;
-        }
-    };
-    Tokenizer.prototype.allowLegacyEntity = function () {
-        return (!this.xmlMode &&
-            (this.baseState === State.Text ||
-                this.baseState === State.InSpecialTag));
-    };
-    /**
-     * Remove data that has already been consumed from the buffer.
-     */
-    Tokenizer.prototype.cleanup = function () {
-        // If we are inside of text or attributes, emit what we already have.
-        if (this.running && this.sectionStart !== this.index) {
-            if (this.state === State.Text ||
-                (this.state === State.InSpecialTag && this.sequenceIndex === 0)) {
-                this.cbs.ontext(this.sectionStart, this.index);
-                this.sectionStart = this.index;
-            }
-            else if (this.state === State.InAttributeValueDq ||
-                this.state === State.InAttributeValueSq ||
-                this.state === State.InAttributeValueNq) {
-                this.cbs.onattribdata(this.sectionStart, this.index);
-                this.sectionStart = this.index;
-            }
-        }
-    };
-    Tokenizer.prototype.shouldContinue = function () {
-        return this.index < this.buffer.length + this.offset && this.running;
-    };
-    /**
-     * Iterates through the buffer, calling the function corresponding to the current state.
-     *
-     * States that are more likely to be hit are higher up, as a performance improvement.
-     */
-    Tokenizer.prototype.parse = function () {
-        while (this.shouldContinue()) {
-            var c = this.buffer.charCodeAt(this.index - this.offset);
-            switch (this.state) {
-                case State.Text: {
-                    this.stateText(c);
-                    break;
-                }
-                case State.SpecialStartSequence: {
-                    this.stateSpecialStartSequence(c);
-                    break;
-                }
-                case State.InSpecialTag: {
-                    this.stateInSpecialTag(c);
-                    break;
-                }
-                case State.CDATASequence: {
-                    this.stateCDATASequence(c);
-                    break;
-                }
-                case State.InAttributeValueDq: {
-                    this.stateInAttributeValueDoubleQuotes(c);
-                    break;
-                }
-                case State.InAttributeName: {
-                    this.stateInAttributeName(c);
-                    break;
-                }
-                case State.InCommentLike: {
-                    this.stateInCommentLike(c);
-                    break;
-                }
-                case State.InSpecialComment: {
-                    this.stateInSpecialComment(c);
-                    break;
-                }
-                case State.BeforeAttributeName: {
-                    this.stateBeforeAttributeName(c);
-                    break;
-                }
-                case State.InTagName: {
-                    this.stateInTagName(c);
-                    break;
-                }
-                case State.InClosingTagName: {
-                    this.stateInClosingTagName(c);
-                    break;
-                }
-                case State.BeforeTagName: {
-                    this.stateBeforeTagName(c);
-                    break;
-                }
-                case State.AfterAttributeName: {
-                    this.stateAfterAttributeName(c);
-                    break;
-                }
-                case State.InAttributeValueSq: {
-                    this.stateInAttributeValueSingleQuotes(c);
-                    break;
-                }
-                case State.BeforeAttributeValue: {
-                    this.stateBeforeAttributeValue(c);
-                    break;
-                }
-                case State.BeforeClosingTagName: {
-                    this.stateBeforeClosingTagName(c);
-                    break;
-                }
-                case State.AfterClosingTagName: {
-                    this.stateAfterClosingTagName(c);
-                    break;
-                }
-                case State.BeforeSpecialS: {
-                    this.stateBeforeSpecialS(c);
-                    break;
-                }
-                case State.InAttributeValueNq: {
-                    this.stateInAttributeValueNoQuotes(c);
-                    break;
-                }
-                case State.InSelfClosingTag: {
-                    this.stateInSelfClosingTag(c);
-                    break;
-                }
-                case State.InDeclaration: {
-                    this.stateInDeclaration(c);
-                    break;
-                }
-                case State.BeforeDeclaration: {
-                    this.stateBeforeDeclaration(c);
-                    break;
-                }
-                case State.BeforeComment: {
-                    this.stateBeforeComment(c);
-                    break;
-                }
-                case State.InProcessingInstruction: {
-                    this.stateInProcessingInstruction(c);
-                    break;
-                }
-                case State.InNamedEntity: {
-                    this.stateInNamedEntity(c);
-                    break;
-                }
-                case State.BeforeEntity: {
-                    this.stateBeforeEntity(c);
-                    break;
-                }
-                case State.InHexEntity: {
-                    this.stateInHexEntity(c);
-                    break;
-                }
-                case State.InNumericEntity: {
-                    this.stateInNumericEntity(c);
-                    break;
-                }
-                default: {
-                    // `this._state === State.BeforeNumericEntity`
-                    this.stateBeforeNumericEntity(c);
-                }
-            }
-            this.index++;
-        }
-        this.cleanup();
-    };
-    Tokenizer.prototype.finish = function () {
-        if (this.state === State.InNamedEntity) {
-            this.emitNamedEntity();
-        }
-        // If there is remaining data, emit it in a reasonable way
-        if (this.sectionStart < this.index) {
-            this.handleTrailingData();
-        }
-        this.cbs.onend();
-    };
-    /** Handle any trailing data. */
-    Tokenizer.prototype.handleTrailingData = function () {
-        var endIndex = this.buffer.length + this.offset;
-        if (this.state === State.InCommentLike) {
-            if (this.currentSequence === Sequences.CdataEnd) {
-                this.cbs.oncdata(this.sectionStart, endIndex, 0);
-            }
-            else {
-                this.cbs.oncomment(this.sectionStart, endIndex, 0);
-            }
-        }
-        else if (this.state === State.InNumericEntity &&
-            this.allowLegacyEntity()) {
-            this.emitNumericEntity(false);
-            // All trailing data will have been consumed
-        }
-        else if (this.state === State.InHexEntity &&
-            this.allowLegacyEntity()) {
-            this.emitNumericEntity(false);
-            // All trailing data will have been consumed
-        }
-        else if (this.state === State.InTagName ||
-            this.state === State.BeforeAttributeName ||
-            this.state === State.BeforeAttributeValue ||
-            this.state === State.AfterAttributeName ||
-            this.state === State.InAttributeName ||
-            this.state === State.InAttributeValueSq ||
-            this.state === State.InAttributeValueDq ||
-            this.state === State.InAttributeValueNq ||
-            this.state === State.InClosingTagName) {
-            /*
-             * If we are currently in an opening or closing tag, us not calling the
-             * respective callback signals that the tag should be ignored.
-             */
-        }
-        else {
-            this.cbs.ontext(this.sectionStart, endIndex);
-        }
-    };
-    Tokenizer.prototype.emitPartial = function (start, endIndex) {
-        if (this.baseState !== State.Text &&
-            this.baseState !== State.InSpecialTag) {
-            this.cbs.onattribdata(start, endIndex);
-        }
-        else {
-            this.cbs.ontext(start, endIndex);
-        }
-    };
-    Tokenizer.prototype.emitCodePoint = function (cp) {
-        if (this.baseState !== State.Text &&
-            this.baseState !== State.InSpecialTag) {
-            this.cbs.onattribentity(cp);
-        }
-        else {
-            this.cbs.ontextentity(cp);
-        }
-    };
-    return Tokenizer;
-}());
-exports["default"] = Tokenizer;
-//# sourceMappingURL=Tokenizer.js.map
-
-/***/ }),
-
-/***/ 2928:
-/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
-
-"use strict";
-
-var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    var desc = Object.getOwnPropertyDescriptor(m, k);
-    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
-      desc = { enumerable: true, get: function() { return m[k]; } };
-    }
-    Object.defineProperty(o, k2, desc);
-}) : (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    o[k2] = m[k];
-}));
-var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
-    Object.defineProperty(o, "default", { enumerable: true, value: v });
-}) : function(o, v) {
-    o["default"] = v;
-});
-var __importStar = (this && this.__importStar) || function (mod) {
-    if (mod && mod.__esModule) return mod;
-    var result = {};
-    if (mod != null) for (var k in mod) if (k !== "default" && Object.prototype.hasOwnProperty.call(mod, k)) __createBinding(result, mod, k);
-    __setModuleDefault(result, mod);
-    return result;
-};
-var __importDefault = (this && this.__importDefault) || function (mod) {
-    return (mod && mod.__esModule) ? mod : { "default": mod };
-};
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.DomUtils = exports.parseFeed = exports.getFeed = exports.ElementType = exports.Tokenizer = exports.createDomStream = exports.parseDOM = exports.parseDocument = exports.DefaultHandler = exports.DomHandler = exports.Parser = void 0;
-var Parser_js_1 = __nccwpck_require__(8460);
-var Parser_js_2 = __nccwpck_require__(8460);
-Object.defineProperty(exports, "Parser", ({ enumerable: true, get: function () { return Parser_js_2.Parser; } }));
-var domhandler_1 = __nccwpck_require__(4038);
-var domhandler_2 = __nccwpck_require__(4038);
-Object.defineProperty(exports, "DomHandler", ({ enumerable: true, get: function () { return domhandler_2.DomHandler; } }));
-// Old name for DomHandler
-Object.defineProperty(exports, "DefaultHandler", ({ enumerable: true, get: function () { return domhandler_2.DomHandler; } }));
-// Helper methods
-/**
- * Parses the data, returns the resulting document.
- *
- * @param data The data that should be parsed.
- * @param options Optional options for the parser and DOM builder.
- */
-function parseDocument(data, options) {
-    var handler = new domhandler_1.DomHandler(undefined, options);
-    new Parser_js_1.Parser(handler, options).end(data);
-    return handler.root;
-}
-exports.parseDocument = parseDocument;
-/**
- * Parses data, returns an array of the root nodes.
- *
- * Note that the root nodes still have a `Document` node as their parent.
- * Use `parseDocument` to get the `Document` node instead.
- *
- * @param data The data that should be parsed.
- * @param options Optional options for the parser and DOM builder.
- * @deprecated Use `parseDocument` instead.
- */
-function parseDOM(data, options) {
-    return parseDocument(data, options).children;
-}
-exports.parseDOM = parseDOM;
-/**
- * Creates a parser instance, with an attached DOM handler.
- *
- * @param callback A callback that will be called once parsing has been completed.
- * @param options Optional options for the parser and DOM builder.
- * @param elementCallback An optional callback that will be called every time a tag has been completed inside of the DOM.
- */
-function createDomStream(callback, options, elementCallback) {
-    var handler = new domhandler_1.DomHandler(callback, options, elementCallback);
-    return new Parser_js_1.Parser(handler, options);
-}
-exports.createDomStream = createDomStream;
-var Tokenizer_js_1 = __nccwpck_require__(2689);
-Object.defineProperty(exports, "Tokenizer", ({ enumerable: true, get: function () { return __importDefault(Tokenizer_js_1).default; } }));
-/*
- * All of the following exports exist for backwards-compatibility.
- * They should probably be removed eventually.
- */
-exports.ElementType = __importStar(__nccwpck_require__(3944));
-var domutils_1 = __nccwpck_require__(1754);
-var domutils_2 = __nccwpck_require__(1754);
-Object.defineProperty(exports, "getFeed", ({ enumerable: true, get: function () { return domutils_2.getFeed; } }));
-var parseFeedDefaultOptions = { xmlMode: true };
-/**
- * Parse a feed.
- *
- * @param feed The feed that should be parsed, as a string.
- * @param options Optionally, options for parsing. When using this, you should set `xmlMode` to `true`.
- */
-function parseFeed(feed, options) {
-    if (options === void 0) { options = parseFeedDefaultOptions; }
-    return (0, domutils_1.getFeed)(parseDOM(feed, options));
-}
-exports.parseFeed = parseFeed;
-exports.DomUtils = __importStar(__nccwpck_require__(1754));
 //# sourceMappingURL=index.js.map
 
 /***/ }),
@@ -21885,8488 +16703,5692 @@ module.exports = require("util");
 
 /***/ }),
 
-/***/ 9000:
+/***/ 8115:
 /***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
 
 "use strict";
 
+/**
+ * Methods for getting and modifying attributes.
+ *
+ * @module cheerio/attributes
+ */
+var _a;
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.adapter = exports.serializeDoctypeContent = void 0;
-const parse5_1 = __nccwpck_require__(3095);
+exports.attr = attr;
+exports.prop = prop;
+exports.data = data;
+exports.val = val;
+exports.removeAttr = removeAttr;
+exports.hasClass = hasClass;
+exports.addClass = addClass;
+exports.removeClass = removeClass;
+exports.toggleClass = toggleClass;
+const static_js_1 = __nccwpck_require__(9889);
+const utils_js_1 = __nccwpck_require__(4130);
 const domhandler_1 = __nccwpck_require__(4038);
-function createTextNode(value) {
-    return new domhandler_1.Text(value);
-}
-function enquoteDoctypeId(id) {
-    const quote = id.includes('"') ? "'" : '"';
-    return quote + id + quote;
-}
-/** @internal */
-function serializeDoctypeContent(name, publicId, systemId) {
-    let str = '!DOCTYPE ';
-    if (name) {
-        str += name;
-    }
-    if (publicId) {
-        str += ` PUBLIC ${enquoteDoctypeId(publicId)}`;
-    }
-    else if (systemId) {
-        str += ' SYSTEM';
-    }
-    if (systemId) {
-        str += ` ${enquoteDoctypeId(systemId)}`;
-    }
-    return str;
-}
-exports.serializeDoctypeContent = serializeDoctypeContent;
-exports.adapter = {
-    // Re-exports from domhandler
-    isCommentNode: domhandler_1.isComment,
-    isElementNode: domhandler_1.isTag,
-    isTextNode: domhandler_1.isText,
-    //Node construction
-    createDocument() {
-        const node = new domhandler_1.Document([]);
-        node['x-mode'] = parse5_1.html.DOCUMENT_MODE.NO_QUIRKS;
-        return node;
-    },
-    createDocumentFragment() {
-        return new domhandler_1.Document([]);
-    },
-    createElement(tagName, namespaceURI, attrs) {
-        const attribs = Object.create(null);
-        const attribsNamespace = Object.create(null);
-        const attribsPrefix = Object.create(null);
-        for (let i = 0; i < attrs.length; i++) {
-            const attrName = attrs[i].name;
-            attribs[attrName] = attrs[i].value;
-            attribsNamespace[attrName] = attrs[i].namespace;
-            attribsPrefix[attrName] = attrs[i].prefix;
-        }
-        const node = new domhandler_1.Element(tagName, attribs, []);
-        node.namespace = namespaceURI;
-        node['x-attribsNamespace'] = attribsNamespace;
-        node['x-attribsPrefix'] = attribsPrefix;
-        return node;
-    },
-    createCommentNode(data) {
-        return new domhandler_1.Comment(data);
-    },
-    //Tree mutation
-    appendChild(parentNode, newNode) {
-        const prev = parentNode.children[parentNode.children.length - 1];
-        if (prev) {
-            prev.next = newNode;
-            newNode.prev = prev;
-        }
-        parentNode.children.push(newNode);
-        newNode.parent = parentNode;
-    },
-    insertBefore(parentNode, newNode, referenceNode) {
-        const insertionIdx = parentNode.children.indexOf(referenceNode);
-        const { prev } = referenceNode;
-        if (prev) {
-            prev.next = newNode;
-            newNode.prev = prev;
-        }
-        referenceNode.prev = newNode;
-        newNode.next = referenceNode;
-        parentNode.children.splice(insertionIdx, 0, newNode);
-        newNode.parent = parentNode;
-    },
-    setTemplateContent(templateElement, contentElement) {
-        exports.adapter.appendChild(templateElement, contentElement);
-    },
-    getTemplateContent(templateElement) {
-        return templateElement.children[0];
-    },
-    setDocumentType(document, name, publicId, systemId) {
-        const data = serializeDoctypeContent(name, publicId, systemId);
-        let doctypeNode = document.children.find((node) => (0, domhandler_1.isDirective)(node) && node.name === '!doctype');
-        if (doctypeNode) {
-            doctypeNode.data = data !== null && data !== void 0 ? data : null;
-        }
-        else {
-            doctypeNode = new domhandler_1.ProcessingInstruction('!doctype', data);
-            exports.adapter.appendChild(document, doctypeNode);
-        }
-        doctypeNode['x-name'] = name !== null && name !== void 0 ? name : undefined;
-        doctypeNode['x-publicId'] = publicId !== null && publicId !== void 0 ? publicId : undefined;
-        doctypeNode['x-systemId'] = systemId !== null && systemId !== void 0 ? systemId : undefined;
-    },
-    setDocumentMode(document, mode) {
-        document['x-mode'] = mode;
-    },
-    getDocumentMode(document) {
-        return document['x-mode'];
-    },
-    detachNode(node) {
-        if (node.parent) {
-            const idx = node.parent.children.indexOf(node);
-            const { prev, next } = node;
-            node.prev = null;
-            node.next = null;
-            if (prev) {
-                prev.next = next;
-            }
-            if (next) {
-                next.prev = prev;
-            }
-            node.parent.children.splice(idx, 1);
-            node.parent = null;
-        }
-    },
-    insertText(parentNode, text) {
-        const lastChild = parentNode.children[parentNode.children.length - 1];
-        if (lastChild && (0, domhandler_1.isText)(lastChild)) {
-            lastChild.data += text;
-        }
-        else {
-            exports.adapter.appendChild(parentNode, createTextNode(text));
-        }
-    },
-    insertTextBefore(parentNode, text, referenceNode) {
-        const prevNode = parentNode.children[parentNode.children.indexOf(referenceNode) - 1];
-        if (prevNode && (0, domhandler_1.isText)(prevNode)) {
-            prevNode.data += text;
-        }
-        else {
-            exports.adapter.insertBefore(parentNode, createTextNode(text), referenceNode);
-        }
-    },
-    adoptAttributes(recipient, attrs) {
-        for (let i = 0; i < attrs.length; i++) {
-            const attrName = attrs[i].name;
-            if (typeof recipient.attribs[attrName] === 'undefined') {
-                recipient.attribs[attrName] = attrs[i].value;
-                recipient['x-attribsNamespace'][attrName] = attrs[i].namespace;
-                recipient['x-attribsPrefix'][attrName] = attrs[i].prefix;
-            }
-        }
-    },
-    //Tree traversing
-    getFirstChild(node) {
-        return node.children[0];
-    },
-    getChildNodes(node) {
-        return node.children;
-    },
-    getParentNode(node) {
-        return node.parent;
-    },
-    getAttrList(element) {
-        return element.attributes;
-    },
-    //Node data
-    getTagName(element) {
-        return element.name;
-    },
-    getNamespaceURI(element) {
-        return element.namespace;
-    },
-    getTextNodeContent(textNode) {
-        return textNode.data;
-    },
-    getCommentNodeContent(commentNode) {
-        return commentNode.data;
-    },
-    getDocumentTypeNodeName(doctypeNode) {
-        var _a;
-        return (_a = doctypeNode['x-name']) !== null && _a !== void 0 ? _a : '';
-    },
-    getDocumentTypeNodePublicId(doctypeNode) {
-        var _a;
-        return (_a = doctypeNode['x-publicId']) !== null && _a !== void 0 ? _a : '';
-    },
-    getDocumentTypeNodeSystemId(doctypeNode) {
-        var _a;
-        return (_a = doctypeNode['x-systemId']) !== null && _a !== void 0 ? _a : '';
-    },
-    //Node types
-    isDocumentTypeNode(node) {
-        return (0, domhandler_1.isDirective)(node) && node.name === '!doctype';
-    },
-    // Source code location
-    setNodeSourceCodeLocation(node, location) {
-        if (location) {
-            node.startIndex = location.startOffset;
-            node.endIndex = location.endOffset;
-        }
-        node.sourceCodeLocation = location;
-    },
-    getNodeSourceCodeLocation(node) {
-        return node.sourceCodeLocation;
-    },
-    updateNodeSourceCodeLocation(node, endLocation) {
-        if (endLocation.endOffset != null)
-            node.endIndex = endLocation.endOffset;
-        node.sourceCodeLocation = Object.assign(Object.assign({}, node.sourceCodeLocation), endLocation);
-    },
-};
-//# sourceMappingURL=index.js.map
-
-/***/ }),
-
-/***/ 7766:
-/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
-
-"use strict";
-
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.getDocumentMode = exports.isConforming = void 0;
-const html_js_1 = __nccwpck_require__(4625);
-//Const
-const VALID_DOCTYPE_NAME = 'html';
-const VALID_SYSTEM_ID = 'about:legacy-compat';
-const QUIRKS_MODE_SYSTEM_ID = 'http://www.ibm.com/data/dtd/v11/ibmxhtml1-transitional.dtd';
-const QUIRKS_MODE_PUBLIC_ID_PREFIXES = [
-    '+//silmaril//dtd html pro v0r11 19970101//',
-    '-//as//dtd html 3.0 aswedit + extensions//',
-    '-//advasoft ltd//dtd html 3.0 aswedit + extensions//',
-    '-//ietf//dtd html 2.0 level 1//',
-    '-//ietf//dtd html 2.0 level 2//',
-    '-//ietf//dtd html 2.0 strict level 1//',
-    '-//ietf//dtd html 2.0 strict level 2//',
-    '-//ietf//dtd html 2.0 strict//',
-    '-//ietf//dtd html 2.0//',
-    '-//ietf//dtd html 2.1e//',
-    '-//ietf//dtd html 3.0//',
-    '-//ietf//dtd html 3.2 final//',
-    '-//ietf//dtd html 3.2//',
-    '-//ietf//dtd html 3//',
-    '-//ietf//dtd html level 0//',
-    '-//ietf//dtd html level 1//',
-    '-//ietf//dtd html level 2//',
-    '-//ietf//dtd html level 3//',
-    '-//ietf//dtd html strict level 0//',
-    '-//ietf//dtd html strict level 1//',
-    '-//ietf//dtd html strict level 2//',
-    '-//ietf//dtd html strict level 3//',
-    '-//ietf//dtd html strict//',
-    '-//ietf//dtd html//',
-    '-//metrius//dtd metrius presentational//',
-    '-//microsoft//dtd internet explorer 2.0 html strict//',
-    '-//microsoft//dtd internet explorer 2.0 html//',
-    '-//microsoft//dtd internet explorer 2.0 tables//',
-    '-//microsoft//dtd internet explorer 3.0 html strict//',
-    '-//microsoft//dtd internet explorer 3.0 html//',
-    '-//microsoft//dtd internet explorer 3.0 tables//',
-    '-//netscape comm. corp.//dtd html//',
-    '-//netscape comm. corp.//dtd strict html//',
-    "-//o'reilly and associates//dtd html 2.0//",
-    "-//o'reilly and associates//dtd html extended 1.0//",
-    "-//o'reilly and associates//dtd html extended relaxed 1.0//",
-    '-//sq//dtd html 2.0 hotmetal + extensions//',
-    '-//softquad software//dtd hotmetal pro 6.0::19990601::extensions to html 4.0//',
-    '-//softquad//dtd hotmetal pro 4.0::19971010::extensions to html 4.0//',
-    '-//spyglass//dtd html 2.0 extended//',
-    '-//sun microsystems corp.//dtd hotjava html//',
-    '-//sun microsystems corp.//dtd hotjava strict html//',
-    '-//w3c//dtd html 3 1995-03-24//',
-    '-//w3c//dtd html 3.2 draft//',
-    '-//w3c//dtd html 3.2 final//',
-    '-//w3c//dtd html 3.2//',
-    '-//w3c//dtd html 3.2s draft//',
-    '-//w3c//dtd html 4.0 frameset//',
-    '-//w3c//dtd html 4.0 transitional//',
-    '-//w3c//dtd html experimental 19960712//',
-    '-//w3c//dtd html experimental 970421//',
-    '-//w3c//dtd w3 html//',
-    '-//w3o//dtd w3 html 3.0//',
-    '-//webtechs//dtd mozilla html 2.0//',
-    '-//webtechs//dtd mozilla html//',
-];
-const QUIRKS_MODE_NO_SYSTEM_ID_PUBLIC_ID_PREFIXES = [
-    ...QUIRKS_MODE_PUBLIC_ID_PREFIXES,
-    '-//w3c//dtd html 4.01 frameset//',
-    '-//w3c//dtd html 4.01 transitional//',
-];
-const QUIRKS_MODE_PUBLIC_IDS = new Set([
-    '-//w3o//dtd w3 html strict 3.0//en//',
-    '-/w3c/dtd html 4.0 transitional/en',
-    'html',
-]);
-const LIMITED_QUIRKS_PUBLIC_ID_PREFIXES = ['-//w3c//dtd xhtml 1.0 frameset//', '-//w3c//dtd xhtml 1.0 transitional//'];
-const LIMITED_QUIRKS_WITH_SYSTEM_ID_PUBLIC_ID_PREFIXES = [
-    ...LIMITED_QUIRKS_PUBLIC_ID_PREFIXES,
-    '-//w3c//dtd html 4.01 frameset//',
-    '-//w3c//dtd html 4.01 transitional//',
-];
-//Utils
-function hasPrefix(publicId, prefixes) {
-    return prefixes.some((prefix) => publicId.startsWith(prefix));
-}
-//API
-function isConforming(token) {
-    return (token.name === VALID_DOCTYPE_NAME &&
-        token.publicId === null &&
-        (token.systemId === null || token.systemId === VALID_SYSTEM_ID));
-}
-exports.isConforming = isConforming;
-function getDocumentMode(token) {
-    if (token.name !== VALID_DOCTYPE_NAME) {
-        return html_js_1.DOCUMENT_MODE.QUIRKS;
-    }
-    const { systemId } = token;
-    if (systemId && systemId.toLowerCase() === QUIRKS_MODE_SYSTEM_ID) {
-        return html_js_1.DOCUMENT_MODE.QUIRKS;
-    }
-    let { publicId } = token;
-    if (publicId !== null) {
-        publicId = publicId.toLowerCase();
-        if (QUIRKS_MODE_PUBLIC_IDS.has(publicId)) {
-            return html_js_1.DOCUMENT_MODE.QUIRKS;
-        }
-        let prefixes = systemId === null ? QUIRKS_MODE_NO_SYSTEM_ID_PUBLIC_ID_PREFIXES : QUIRKS_MODE_PUBLIC_ID_PREFIXES;
-        if (hasPrefix(publicId, prefixes)) {
-            return html_js_1.DOCUMENT_MODE.QUIRKS;
-        }
-        prefixes =
-            systemId === null ? LIMITED_QUIRKS_PUBLIC_ID_PREFIXES : LIMITED_QUIRKS_WITH_SYSTEM_ID_PUBLIC_ID_PREFIXES;
-        if (hasPrefix(publicId, prefixes)) {
-            return html_js_1.DOCUMENT_MODE.LIMITED_QUIRKS;
-        }
-    }
-    return html_js_1.DOCUMENT_MODE.NO_QUIRKS;
-}
-exports.getDocumentMode = getDocumentMode;
-//# sourceMappingURL=doctype.js.map
-
-/***/ }),
-
-/***/ 4215:
-/***/ ((__unused_webpack_module, exports) => {
-
-"use strict";
-
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.ERR = void 0;
-var ERR;
-(function (ERR) {
-    ERR["controlCharacterInInputStream"] = "control-character-in-input-stream";
-    ERR["noncharacterInInputStream"] = "noncharacter-in-input-stream";
-    ERR["surrogateInInputStream"] = "surrogate-in-input-stream";
-    ERR["nonVoidHtmlElementStartTagWithTrailingSolidus"] = "non-void-html-element-start-tag-with-trailing-solidus";
-    ERR["endTagWithAttributes"] = "end-tag-with-attributes";
-    ERR["endTagWithTrailingSolidus"] = "end-tag-with-trailing-solidus";
-    ERR["unexpectedSolidusInTag"] = "unexpected-solidus-in-tag";
-    ERR["unexpectedNullCharacter"] = "unexpected-null-character";
-    ERR["unexpectedQuestionMarkInsteadOfTagName"] = "unexpected-question-mark-instead-of-tag-name";
-    ERR["invalidFirstCharacterOfTagName"] = "invalid-first-character-of-tag-name";
-    ERR["unexpectedEqualsSignBeforeAttributeName"] = "unexpected-equals-sign-before-attribute-name";
-    ERR["missingEndTagName"] = "missing-end-tag-name";
-    ERR["unexpectedCharacterInAttributeName"] = "unexpected-character-in-attribute-name";
-    ERR["unknownNamedCharacterReference"] = "unknown-named-character-reference";
-    ERR["missingSemicolonAfterCharacterReference"] = "missing-semicolon-after-character-reference";
-    ERR["unexpectedCharacterAfterDoctypeSystemIdentifier"] = "unexpected-character-after-doctype-system-identifier";
-    ERR["unexpectedCharacterInUnquotedAttributeValue"] = "unexpected-character-in-unquoted-attribute-value";
-    ERR["eofBeforeTagName"] = "eof-before-tag-name";
-    ERR["eofInTag"] = "eof-in-tag";
-    ERR["missingAttributeValue"] = "missing-attribute-value";
-    ERR["missingWhitespaceBetweenAttributes"] = "missing-whitespace-between-attributes";
-    ERR["missingWhitespaceAfterDoctypePublicKeyword"] = "missing-whitespace-after-doctype-public-keyword";
-    ERR["missingWhitespaceBetweenDoctypePublicAndSystemIdentifiers"] = "missing-whitespace-between-doctype-public-and-system-identifiers";
-    ERR["missingWhitespaceAfterDoctypeSystemKeyword"] = "missing-whitespace-after-doctype-system-keyword";
-    ERR["missingQuoteBeforeDoctypePublicIdentifier"] = "missing-quote-before-doctype-public-identifier";
-    ERR["missingQuoteBeforeDoctypeSystemIdentifier"] = "missing-quote-before-doctype-system-identifier";
-    ERR["missingDoctypePublicIdentifier"] = "missing-doctype-public-identifier";
-    ERR["missingDoctypeSystemIdentifier"] = "missing-doctype-system-identifier";
-    ERR["abruptDoctypePublicIdentifier"] = "abrupt-doctype-public-identifier";
-    ERR["abruptDoctypeSystemIdentifier"] = "abrupt-doctype-system-identifier";
-    ERR["cdataInHtmlContent"] = "cdata-in-html-content";
-    ERR["incorrectlyOpenedComment"] = "incorrectly-opened-comment";
-    ERR["eofInScriptHtmlCommentLikeText"] = "eof-in-script-html-comment-like-text";
-    ERR["eofInDoctype"] = "eof-in-doctype";
-    ERR["nestedComment"] = "nested-comment";
-    ERR["abruptClosingOfEmptyComment"] = "abrupt-closing-of-empty-comment";
-    ERR["eofInComment"] = "eof-in-comment";
-    ERR["incorrectlyClosedComment"] = "incorrectly-closed-comment";
-    ERR["eofInCdata"] = "eof-in-cdata";
-    ERR["absenceOfDigitsInNumericCharacterReference"] = "absence-of-digits-in-numeric-character-reference";
-    ERR["nullCharacterReference"] = "null-character-reference";
-    ERR["surrogateCharacterReference"] = "surrogate-character-reference";
-    ERR["characterReferenceOutsideUnicodeRange"] = "character-reference-outside-unicode-range";
-    ERR["controlCharacterReference"] = "control-character-reference";
-    ERR["noncharacterCharacterReference"] = "noncharacter-character-reference";
-    ERR["missingWhitespaceBeforeDoctypeName"] = "missing-whitespace-before-doctype-name";
-    ERR["missingDoctypeName"] = "missing-doctype-name";
-    ERR["invalidCharacterSequenceAfterDoctypeName"] = "invalid-character-sequence-after-doctype-name";
-    ERR["duplicateAttribute"] = "duplicate-attribute";
-    ERR["nonConformingDoctype"] = "non-conforming-doctype";
-    ERR["missingDoctype"] = "missing-doctype";
-    ERR["misplacedDoctype"] = "misplaced-doctype";
-    ERR["endTagWithoutMatchingOpenElement"] = "end-tag-without-matching-open-element";
-    ERR["closingOfElementWithOpenChildElements"] = "closing-of-element-with-open-child-elements";
-    ERR["disallowedContentInNoscriptInHead"] = "disallowed-content-in-noscript-in-head";
-    ERR["openElementsLeftAfterEof"] = "open-elements-left-after-eof";
-    ERR["abandonedHeadElementChild"] = "abandoned-head-element-child";
-    ERR["misplacedStartTagForHeadElement"] = "misplaced-start-tag-for-head-element";
-    ERR["nestedNoscriptInHead"] = "nested-noscript-in-head";
-    ERR["eofInElementThatCanContainOnlyText"] = "eof-in-element-that-can-contain-only-text";
-})(ERR = exports.ERR || (exports.ERR = {}));
-//# sourceMappingURL=error-codes.js.map
-
-/***/ }),
-
-/***/ 9083:
-/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
-
-"use strict";
-
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.isIntegrationPoint = exports.adjustTokenSVGTagName = exports.adjustTokenXMLAttrs = exports.adjustTokenSVGAttrs = exports.adjustTokenMathMLAttrs = exports.causesExit = exports.SVG_TAG_NAMES_ADJUSTMENT_MAP = void 0;
-const html_js_1 = __nccwpck_require__(4625);
-//MIME types
-const MIME_TYPES = {
-    TEXT_HTML: 'text/html',
-    APPLICATION_XML: 'application/xhtml+xml',
-};
-//Attributes
-const DEFINITION_URL_ATTR = 'definitionurl';
-const ADJUSTED_DEFINITION_URL_ATTR = 'definitionURL';
-const SVG_ATTRS_ADJUSTMENT_MAP = new Map([
-    'attributeName',
-    'attributeType',
-    'baseFrequency',
-    'baseProfile',
-    'calcMode',
-    'clipPathUnits',
-    'diffuseConstant',
-    'edgeMode',
-    'filterUnits',
-    'glyphRef',
-    'gradientTransform',
-    'gradientUnits',
-    'kernelMatrix',
-    'kernelUnitLength',
-    'keyPoints',
-    'keySplines',
-    'keyTimes',
-    'lengthAdjust',
-    'limitingConeAngle',
-    'markerHeight',
-    'markerUnits',
-    'markerWidth',
-    'maskContentUnits',
-    'maskUnits',
-    'numOctaves',
-    'pathLength',
-    'patternContentUnits',
-    'patternTransform',
-    'patternUnits',
-    'pointsAtX',
-    'pointsAtY',
-    'pointsAtZ',
-    'preserveAlpha',
-    'preserveAspectRatio',
-    'primitiveUnits',
-    'refX',
-    'refY',
-    'repeatCount',
-    'repeatDur',
-    'requiredExtensions',
-    'requiredFeatures',
-    'specularConstant',
-    'specularExponent',
-    'spreadMethod',
-    'startOffset',
-    'stdDeviation',
-    'stitchTiles',
-    'surfaceScale',
-    'systemLanguage',
-    'tableValues',
-    'targetX',
-    'targetY',
-    'textLength',
-    'viewBox',
-    'viewTarget',
-    'xChannelSelector',
-    'yChannelSelector',
-    'zoomAndPan',
-].map((attr) => [attr.toLowerCase(), attr]));
-const XML_ATTRS_ADJUSTMENT_MAP = new Map([
-    ['xlink:actuate', { prefix: 'xlink', name: 'actuate', namespace: html_js_1.NS.XLINK }],
-    ['xlink:arcrole', { prefix: 'xlink', name: 'arcrole', namespace: html_js_1.NS.XLINK }],
-    ['xlink:href', { prefix: 'xlink', name: 'href', namespace: html_js_1.NS.XLINK }],
-    ['xlink:role', { prefix: 'xlink', name: 'role', namespace: html_js_1.NS.XLINK }],
-    ['xlink:show', { prefix: 'xlink', name: 'show', namespace: html_js_1.NS.XLINK }],
-    ['xlink:title', { prefix: 'xlink', name: 'title', namespace: html_js_1.NS.XLINK }],
-    ['xlink:type', { prefix: 'xlink', name: 'type', namespace: html_js_1.NS.XLINK }],
-    ['xml:base', { prefix: 'xml', name: 'base', namespace: html_js_1.NS.XML }],
-    ['xml:lang', { prefix: 'xml', name: 'lang', namespace: html_js_1.NS.XML }],
-    ['xml:space', { prefix: 'xml', name: 'space', namespace: html_js_1.NS.XML }],
-    ['xmlns', { prefix: '', name: 'xmlns', namespace: html_js_1.NS.XMLNS }],
-    ['xmlns:xlink', { prefix: 'xmlns', name: 'xlink', namespace: html_js_1.NS.XMLNS }],
-]);
-//SVG tag names adjustment map
-exports.SVG_TAG_NAMES_ADJUSTMENT_MAP = new Map([
-    'altGlyph',
-    'altGlyphDef',
-    'altGlyphItem',
-    'animateColor',
-    'animateMotion',
-    'animateTransform',
-    'clipPath',
-    'feBlend',
-    'feColorMatrix',
-    'feComponentTransfer',
-    'feComposite',
-    'feConvolveMatrix',
-    'feDiffuseLighting',
-    'feDisplacementMap',
-    'feDistantLight',
-    'feFlood',
-    'feFuncA',
-    'feFuncB',
-    'feFuncG',
-    'feFuncR',
-    'feGaussianBlur',
-    'feImage',
-    'feMerge',
-    'feMergeNode',
-    'feMorphology',
-    'feOffset',
-    'fePointLight',
-    'feSpecularLighting',
-    'feSpotLight',
-    'feTile',
-    'feTurbulence',
-    'foreignObject',
-    'glyphRef',
-    'linearGradient',
-    'radialGradient',
-    'textPath',
-].map((tn) => [tn.toLowerCase(), tn]));
-//Tags that causes exit from foreign content
-const EXITS_FOREIGN_CONTENT = new Set([
-    html_js_1.TAG_ID.B,
-    html_js_1.TAG_ID.BIG,
-    html_js_1.TAG_ID.BLOCKQUOTE,
-    html_js_1.TAG_ID.BODY,
-    html_js_1.TAG_ID.BR,
-    html_js_1.TAG_ID.CENTER,
-    html_js_1.TAG_ID.CODE,
-    html_js_1.TAG_ID.DD,
-    html_js_1.TAG_ID.DIV,
-    html_js_1.TAG_ID.DL,
-    html_js_1.TAG_ID.DT,
-    html_js_1.TAG_ID.EM,
-    html_js_1.TAG_ID.EMBED,
-    html_js_1.TAG_ID.H1,
-    html_js_1.TAG_ID.H2,
-    html_js_1.TAG_ID.H3,
-    html_js_1.TAG_ID.H4,
-    html_js_1.TAG_ID.H5,
-    html_js_1.TAG_ID.H6,
-    html_js_1.TAG_ID.HEAD,
-    html_js_1.TAG_ID.HR,
-    html_js_1.TAG_ID.I,
-    html_js_1.TAG_ID.IMG,
-    html_js_1.TAG_ID.LI,
-    html_js_1.TAG_ID.LISTING,
-    html_js_1.TAG_ID.MENU,
-    html_js_1.TAG_ID.META,
-    html_js_1.TAG_ID.NOBR,
-    html_js_1.TAG_ID.OL,
-    html_js_1.TAG_ID.P,
-    html_js_1.TAG_ID.PRE,
-    html_js_1.TAG_ID.RUBY,
-    html_js_1.TAG_ID.S,
-    html_js_1.TAG_ID.SMALL,
-    html_js_1.TAG_ID.SPAN,
-    html_js_1.TAG_ID.STRONG,
-    html_js_1.TAG_ID.STRIKE,
-    html_js_1.TAG_ID.SUB,
-    html_js_1.TAG_ID.SUP,
-    html_js_1.TAG_ID.TABLE,
-    html_js_1.TAG_ID.TT,
-    html_js_1.TAG_ID.U,
-    html_js_1.TAG_ID.UL,
-    html_js_1.TAG_ID.VAR,
-]);
-//Check exit from foreign content
-function causesExit(startTagToken) {
-    const tn = startTagToken.tagID;
-    const isFontWithAttrs = tn === html_js_1.TAG_ID.FONT &&
-        startTagToken.attrs.some(({ name }) => name === html_js_1.ATTRS.COLOR || name === html_js_1.ATTRS.SIZE || name === html_js_1.ATTRS.FACE);
-    return isFontWithAttrs || EXITS_FOREIGN_CONTENT.has(tn);
-}
-exports.causesExit = causesExit;
-//Token adjustments
-function adjustTokenMathMLAttrs(token) {
-    for (let i = 0; i < token.attrs.length; i++) {
-        if (token.attrs[i].name === DEFINITION_URL_ATTR) {
-            token.attrs[i].name = ADJUSTED_DEFINITION_URL_ATTR;
-            break;
-        }
-    }
-}
-exports.adjustTokenMathMLAttrs = adjustTokenMathMLAttrs;
-function adjustTokenSVGAttrs(token) {
-    for (let i = 0; i < token.attrs.length; i++) {
-        const adjustedAttrName = SVG_ATTRS_ADJUSTMENT_MAP.get(token.attrs[i].name);
-        if (adjustedAttrName != null) {
-            token.attrs[i].name = adjustedAttrName;
-        }
-    }
-}
-exports.adjustTokenSVGAttrs = adjustTokenSVGAttrs;
-function adjustTokenXMLAttrs(token) {
-    for (let i = 0; i < token.attrs.length; i++) {
-        const adjustedAttrEntry = XML_ATTRS_ADJUSTMENT_MAP.get(token.attrs[i].name);
-        if (adjustedAttrEntry) {
-            token.attrs[i].prefix = adjustedAttrEntry.prefix;
-            token.attrs[i].name = adjustedAttrEntry.name;
-            token.attrs[i].namespace = adjustedAttrEntry.namespace;
-        }
-    }
-}
-exports.adjustTokenXMLAttrs = adjustTokenXMLAttrs;
-function adjustTokenSVGTagName(token) {
-    const adjustedTagName = exports.SVG_TAG_NAMES_ADJUSTMENT_MAP.get(token.tagName);
-    if (adjustedTagName != null) {
-        token.tagName = adjustedTagName;
-        token.tagID = (0, html_js_1.getTagID)(token.tagName);
-    }
-}
-exports.adjustTokenSVGTagName = adjustTokenSVGTagName;
-//Integration points
-function isMathMLTextIntegrationPoint(tn, ns) {
-    return ns === html_js_1.NS.MATHML && (tn === html_js_1.TAG_ID.MI || tn === html_js_1.TAG_ID.MO || tn === html_js_1.TAG_ID.MN || tn === html_js_1.TAG_ID.MS || tn === html_js_1.TAG_ID.MTEXT);
-}
-function isHtmlIntegrationPoint(tn, ns, attrs) {
-    if (ns === html_js_1.NS.MATHML && tn === html_js_1.TAG_ID.ANNOTATION_XML) {
-        for (let i = 0; i < attrs.length; i++) {
-            if (attrs[i].name === html_js_1.ATTRS.ENCODING) {
-                const value = attrs[i].value.toLowerCase();
-                return value === MIME_TYPES.TEXT_HTML || value === MIME_TYPES.APPLICATION_XML;
-            }
-        }
-    }
-    return ns === html_js_1.NS.SVG && (tn === html_js_1.TAG_ID.FOREIGN_OBJECT || tn === html_js_1.TAG_ID.DESC || tn === html_js_1.TAG_ID.TITLE);
-}
-function isIntegrationPoint(tn, ns, attrs, foreignNS) {
-    return (((!foreignNS || foreignNS === html_js_1.NS.HTML) && isHtmlIntegrationPoint(tn, ns, attrs)) ||
-        ((!foreignNS || foreignNS === html_js_1.NS.MATHML) && isMathMLTextIntegrationPoint(tn, ns)));
-}
-exports.isIntegrationPoint = isIntegrationPoint;
-//# sourceMappingURL=foreign-content.js.map
-
-/***/ }),
-
-/***/ 4625:
-/***/ ((__unused_webpack_module, exports) => {
-
-"use strict";
-
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.hasUnescapedText = exports.isNumberedHeader = exports.SPECIAL_ELEMENTS = exports.getTagID = exports.TAG_ID = exports.TAG_NAMES = exports.DOCUMENT_MODE = exports.ATTRS = exports.NS = void 0;
-/** All valid namespaces in HTML. */
-var NS;
-(function (NS) {
-    NS["HTML"] = "http://www.w3.org/1999/xhtml";
-    NS["MATHML"] = "http://www.w3.org/1998/Math/MathML";
-    NS["SVG"] = "http://www.w3.org/2000/svg";
-    NS["XLINK"] = "http://www.w3.org/1999/xlink";
-    NS["XML"] = "http://www.w3.org/XML/1998/namespace";
-    NS["XMLNS"] = "http://www.w3.org/2000/xmlns/";
-})(NS = exports.NS || (exports.NS = {}));
-var ATTRS;
-(function (ATTRS) {
-    ATTRS["TYPE"] = "type";
-    ATTRS["ACTION"] = "action";
-    ATTRS["ENCODING"] = "encoding";
-    ATTRS["PROMPT"] = "prompt";
-    ATTRS["NAME"] = "name";
-    ATTRS["COLOR"] = "color";
-    ATTRS["FACE"] = "face";
-    ATTRS["SIZE"] = "size";
-})(ATTRS = exports.ATTRS || (exports.ATTRS = {}));
-/**
- * The mode of the document.
- *
- * @see {@link https://dom.spec.whatwg.org/#concept-document-limited-quirks}
- */
-var DOCUMENT_MODE;
-(function (DOCUMENT_MODE) {
-    DOCUMENT_MODE["NO_QUIRKS"] = "no-quirks";
-    DOCUMENT_MODE["QUIRKS"] = "quirks";
-    DOCUMENT_MODE["LIMITED_QUIRKS"] = "limited-quirks";
-})(DOCUMENT_MODE = exports.DOCUMENT_MODE || (exports.DOCUMENT_MODE = {}));
-var TAG_NAMES;
-(function (TAG_NAMES) {
-    TAG_NAMES["A"] = "a";
-    TAG_NAMES["ADDRESS"] = "address";
-    TAG_NAMES["ANNOTATION_XML"] = "annotation-xml";
-    TAG_NAMES["APPLET"] = "applet";
-    TAG_NAMES["AREA"] = "area";
-    TAG_NAMES["ARTICLE"] = "article";
-    TAG_NAMES["ASIDE"] = "aside";
-    TAG_NAMES["B"] = "b";
-    TAG_NAMES["BASE"] = "base";
-    TAG_NAMES["BASEFONT"] = "basefont";
-    TAG_NAMES["BGSOUND"] = "bgsound";
-    TAG_NAMES["BIG"] = "big";
-    TAG_NAMES["BLOCKQUOTE"] = "blockquote";
-    TAG_NAMES["BODY"] = "body";
-    TAG_NAMES["BR"] = "br";
-    TAG_NAMES["BUTTON"] = "button";
-    TAG_NAMES["CAPTION"] = "caption";
-    TAG_NAMES["CENTER"] = "center";
-    TAG_NAMES["CODE"] = "code";
-    TAG_NAMES["COL"] = "col";
-    TAG_NAMES["COLGROUP"] = "colgroup";
-    TAG_NAMES["DD"] = "dd";
-    TAG_NAMES["DESC"] = "desc";
-    TAG_NAMES["DETAILS"] = "details";
-    TAG_NAMES["DIALOG"] = "dialog";
-    TAG_NAMES["DIR"] = "dir";
-    TAG_NAMES["DIV"] = "div";
-    TAG_NAMES["DL"] = "dl";
-    TAG_NAMES["DT"] = "dt";
-    TAG_NAMES["EM"] = "em";
-    TAG_NAMES["EMBED"] = "embed";
-    TAG_NAMES["FIELDSET"] = "fieldset";
-    TAG_NAMES["FIGCAPTION"] = "figcaption";
-    TAG_NAMES["FIGURE"] = "figure";
-    TAG_NAMES["FONT"] = "font";
-    TAG_NAMES["FOOTER"] = "footer";
-    TAG_NAMES["FOREIGN_OBJECT"] = "foreignObject";
-    TAG_NAMES["FORM"] = "form";
-    TAG_NAMES["FRAME"] = "frame";
-    TAG_NAMES["FRAMESET"] = "frameset";
-    TAG_NAMES["H1"] = "h1";
-    TAG_NAMES["H2"] = "h2";
-    TAG_NAMES["H3"] = "h3";
-    TAG_NAMES["H4"] = "h4";
-    TAG_NAMES["H5"] = "h5";
-    TAG_NAMES["H6"] = "h6";
-    TAG_NAMES["HEAD"] = "head";
-    TAG_NAMES["HEADER"] = "header";
-    TAG_NAMES["HGROUP"] = "hgroup";
-    TAG_NAMES["HR"] = "hr";
-    TAG_NAMES["HTML"] = "html";
-    TAG_NAMES["I"] = "i";
-    TAG_NAMES["IMG"] = "img";
-    TAG_NAMES["IMAGE"] = "image";
-    TAG_NAMES["INPUT"] = "input";
-    TAG_NAMES["IFRAME"] = "iframe";
-    TAG_NAMES["KEYGEN"] = "keygen";
-    TAG_NAMES["LABEL"] = "label";
-    TAG_NAMES["LI"] = "li";
-    TAG_NAMES["LINK"] = "link";
-    TAG_NAMES["LISTING"] = "listing";
-    TAG_NAMES["MAIN"] = "main";
-    TAG_NAMES["MALIGNMARK"] = "malignmark";
-    TAG_NAMES["MARQUEE"] = "marquee";
-    TAG_NAMES["MATH"] = "math";
-    TAG_NAMES["MENU"] = "menu";
-    TAG_NAMES["META"] = "meta";
-    TAG_NAMES["MGLYPH"] = "mglyph";
-    TAG_NAMES["MI"] = "mi";
-    TAG_NAMES["MO"] = "mo";
-    TAG_NAMES["MN"] = "mn";
-    TAG_NAMES["MS"] = "ms";
-    TAG_NAMES["MTEXT"] = "mtext";
-    TAG_NAMES["NAV"] = "nav";
-    TAG_NAMES["NOBR"] = "nobr";
-    TAG_NAMES["NOFRAMES"] = "noframes";
-    TAG_NAMES["NOEMBED"] = "noembed";
-    TAG_NAMES["NOSCRIPT"] = "noscript";
-    TAG_NAMES["OBJECT"] = "object";
-    TAG_NAMES["OL"] = "ol";
-    TAG_NAMES["OPTGROUP"] = "optgroup";
-    TAG_NAMES["OPTION"] = "option";
-    TAG_NAMES["P"] = "p";
-    TAG_NAMES["PARAM"] = "param";
-    TAG_NAMES["PLAINTEXT"] = "plaintext";
-    TAG_NAMES["PRE"] = "pre";
-    TAG_NAMES["RB"] = "rb";
-    TAG_NAMES["RP"] = "rp";
-    TAG_NAMES["RT"] = "rt";
-    TAG_NAMES["RTC"] = "rtc";
-    TAG_NAMES["RUBY"] = "ruby";
-    TAG_NAMES["S"] = "s";
-    TAG_NAMES["SCRIPT"] = "script";
-    TAG_NAMES["SECTION"] = "section";
-    TAG_NAMES["SELECT"] = "select";
-    TAG_NAMES["SOURCE"] = "source";
-    TAG_NAMES["SMALL"] = "small";
-    TAG_NAMES["SPAN"] = "span";
-    TAG_NAMES["STRIKE"] = "strike";
-    TAG_NAMES["STRONG"] = "strong";
-    TAG_NAMES["STYLE"] = "style";
-    TAG_NAMES["SUB"] = "sub";
-    TAG_NAMES["SUMMARY"] = "summary";
-    TAG_NAMES["SUP"] = "sup";
-    TAG_NAMES["TABLE"] = "table";
-    TAG_NAMES["TBODY"] = "tbody";
-    TAG_NAMES["TEMPLATE"] = "template";
-    TAG_NAMES["TEXTAREA"] = "textarea";
-    TAG_NAMES["TFOOT"] = "tfoot";
-    TAG_NAMES["TD"] = "td";
-    TAG_NAMES["TH"] = "th";
-    TAG_NAMES["THEAD"] = "thead";
-    TAG_NAMES["TITLE"] = "title";
-    TAG_NAMES["TR"] = "tr";
-    TAG_NAMES["TRACK"] = "track";
-    TAG_NAMES["TT"] = "tt";
-    TAG_NAMES["U"] = "u";
-    TAG_NAMES["UL"] = "ul";
-    TAG_NAMES["SVG"] = "svg";
-    TAG_NAMES["VAR"] = "var";
-    TAG_NAMES["WBR"] = "wbr";
-    TAG_NAMES["XMP"] = "xmp";
-})(TAG_NAMES = exports.TAG_NAMES || (exports.TAG_NAMES = {}));
-/**
- * Tag IDs are numeric IDs for known tag names.
- *
- * We use tag IDs to improve the performance of tag name comparisons.
- */
-var TAG_ID;
-(function (TAG_ID) {
-    TAG_ID[TAG_ID["UNKNOWN"] = 0] = "UNKNOWN";
-    TAG_ID[TAG_ID["A"] = 1] = "A";
-    TAG_ID[TAG_ID["ADDRESS"] = 2] = "ADDRESS";
-    TAG_ID[TAG_ID["ANNOTATION_XML"] = 3] = "ANNOTATION_XML";
-    TAG_ID[TAG_ID["APPLET"] = 4] = "APPLET";
-    TAG_ID[TAG_ID["AREA"] = 5] = "AREA";
-    TAG_ID[TAG_ID["ARTICLE"] = 6] = "ARTICLE";
-    TAG_ID[TAG_ID["ASIDE"] = 7] = "ASIDE";
-    TAG_ID[TAG_ID["B"] = 8] = "B";
-    TAG_ID[TAG_ID["BASE"] = 9] = "BASE";
-    TAG_ID[TAG_ID["BASEFONT"] = 10] = "BASEFONT";
-    TAG_ID[TAG_ID["BGSOUND"] = 11] = "BGSOUND";
-    TAG_ID[TAG_ID["BIG"] = 12] = "BIG";
-    TAG_ID[TAG_ID["BLOCKQUOTE"] = 13] = "BLOCKQUOTE";
-    TAG_ID[TAG_ID["BODY"] = 14] = "BODY";
-    TAG_ID[TAG_ID["BR"] = 15] = "BR";
-    TAG_ID[TAG_ID["BUTTON"] = 16] = "BUTTON";
-    TAG_ID[TAG_ID["CAPTION"] = 17] = "CAPTION";
-    TAG_ID[TAG_ID["CENTER"] = 18] = "CENTER";
-    TAG_ID[TAG_ID["CODE"] = 19] = "CODE";
-    TAG_ID[TAG_ID["COL"] = 20] = "COL";
-    TAG_ID[TAG_ID["COLGROUP"] = 21] = "COLGROUP";
-    TAG_ID[TAG_ID["DD"] = 22] = "DD";
-    TAG_ID[TAG_ID["DESC"] = 23] = "DESC";
-    TAG_ID[TAG_ID["DETAILS"] = 24] = "DETAILS";
-    TAG_ID[TAG_ID["DIALOG"] = 25] = "DIALOG";
-    TAG_ID[TAG_ID["DIR"] = 26] = "DIR";
-    TAG_ID[TAG_ID["DIV"] = 27] = "DIV";
-    TAG_ID[TAG_ID["DL"] = 28] = "DL";
-    TAG_ID[TAG_ID["DT"] = 29] = "DT";
-    TAG_ID[TAG_ID["EM"] = 30] = "EM";
-    TAG_ID[TAG_ID["EMBED"] = 31] = "EMBED";
-    TAG_ID[TAG_ID["FIELDSET"] = 32] = "FIELDSET";
-    TAG_ID[TAG_ID["FIGCAPTION"] = 33] = "FIGCAPTION";
-    TAG_ID[TAG_ID["FIGURE"] = 34] = "FIGURE";
-    TAG_ID[TAG_ID["FONT"] = 35] = "FONT";
-    TAG_ID[TAG_ID["FOOTER"] = 36] = "FOOTER";
-    TAG_ID[TAG_ID["FOREIGN_OBJECT"] = 37] = "FOREIGN_OBJECT";
-    TAG_ID[TAG_ID["FORM"] = 38] = "FORM";
-    TAG_ID[TAG_ID["FRAME"] = 39] = "FRAME";
-    TAG_ID[TAG_ID["FRAMESET"] = 40] = "FRAMESET";
-    TAG_ID[TAG_ID["H1"] = 41] = "H1";
-    TAG_ID[TAG_ID["H2"] = 42] = "H2";
-    TAG_ID[TAG_ID["H3"] = 43] = "H3";
-    TAG_ID[TAG_ID["H4"] = 44] = "H4";
-    TAG_ID[TAG_ID["H5"] = 45] = "H5";
-    TAG_ID[TAG_ID["H6"] = 46] = "H6";
-    TAG_ID[TAG_ID["HEAD"] = 47] = "HEAD";
-    TAG_ID[TAG_ID["HEADER"] = 48] = "HEADER";
-    TAG_ID[TAG_ID["HGROUP"] = 49] = "HGROUP";
-    TAG_ID[TAG_ID["HR"] = 50] = "HR";
-    TAG_ID[TAG_ID["HTML"] = 51] = "HTML";
-    TAG_ID[TAG_ID["I"] = 52] = "I";
-    TAG_ID[TAG_ID["IMG"] = 53] = "IMG";
-    TAG_ID[TAG_ID["IMAGE"] = 54] = "IMAGE";
-    TAG_ID[TAG_ID["INPUT"] = 55] = "INPUT";
-    TAG_ID[TAG_ID["IFRAME"] = 56] = "IFRAME";
-    TAG_ID[TAG_ID["KEYGEN"] = 57] = "KEYGEN";
-    TAG_ID[TAG_ID["LABEL"] = 58] = "LABEL";
-    TAG_ID[TAG_ID["LI"] = 59] = "LI";
-    TAG_ID[TAG_ID["LINK"] = 60] = "LINK";
-    TAG_ID[TAG_ID["LISTING"] = 61] = "LISTING";
-    TAG_ID[TAG_ID["MAIN"] = 62] = "MAIN";
-    TAG_ID[TAG_ID["MALIGNMARK"] = 63] = "MALIGNMARK";
-    TAG_ID[TAG_ID["MARQUEE"] = 64] = "MARQUEE";
-    TAG_ID[TAG_ID["MATH"] = 65] = "MATH";
-    TAG_ID[TAG_ID["MENU"] = 66] = "MENU";
-    TAG_ID[TAG_ID["META"] = 67] = "META";
-    TAG_ID[TAG_ID["MGLYPH"] = 68] = "MGLYPH";
-    TAG_ID[TAG_ID["MI"] = 69] = "MI";
-    TAG_ID[TAG_ID["MO"] = 70] = "MO";
-    TAG_ID[TAG_ID["MN"] = 71] = "MN";
-    TAG_ID[TAG_ID["MS"] = 72] = "MS";
-    TAG_ID[TAG_ID["MTEXT"] = 73] = "MTEXT";
-    TAG_ID[TAG_ID["NAV"] = 74] = "NAV";
-    TAG_ID[TAG_ID["NOBR"] = 75] = "NOBR";
-    TAG_ID[TAG_ID["NOFRAMES"] = 76] = "NOFRAMES";
-    TAG_ID[TAG_ID["NOEMBED"] = 77] = "NOEMBED";
-    TAG_ID[TAG_ID["NOSCRIPT"] = 78] = "NOSCRIPT";
-    TAG_ID[TAG_ID["OBJECT"] = 79] = "OBJECT";
-    TAG_ID[TAG_ID["OL"] = 80] = "OL";
-    TAG_ID[TAG_ID["OPTGROUP"] = 81] = "OPTGROUP";
-    TAG_ID[TAG_ID["OPTION"] = 82] = "OPTION";
-    TAG_ID[TAG_ID["P"] = 83] = "P";
-    TAG_ID[TAG_ID["PARAM"] = 84] = "PARAM";
-    TAG_ID[TAG_ID["PLAINTEXT"] = 85] = "PLAINTEXT";
-    TAG_ID[TAG_ID["PRE"] = 86] = "PRE";
-    TAG_ID[TAG_ID["RB"] = 87] = "RB";
-    TAG_ID[TAG_ID["RP"] = 88] = "RP";
-    TAG_ID[TAG_ID["RT"] = 89] = "RT";
-    TAG_ID[TAG_ID["RTC"] = 90] = "RTC";
-    TAG_ID[TAG_ID["RUBY"] = 91] = "RUBY";
-    TAG_ID[TAG_ID["S"] = 92] = "S";
-    TAG_ID[TAG_ID["SCRIPT"] = 93] = "SCRIPT";
-    TAG_ID[TAG_ID["SECTION"] = 94] = "SECTION";
-    TAG_ID[TAG_ID["SELECT"] = 95] = "SELECT";
-    TAG_ID[TAG_ID["SOURCE"] = 96] = "SOURCE";
-    TAG_ID[TAG_ID["SMALL"] = 97] = "SMALL";
-    TAG_ID[TAG_ID["SPAN"] = 98] = "SPAN";
-    TAG_ID[TAG_ID["STRIKE"] = 99] = "STRIKE";
-    TAG_ID[TAG_ID["STRONG"] = 100] = "STRONG";
-    TAG_ID[TAG_ID["STYLE"] = 101] = "STYLE";
-    TAG_ID[TAG_ID["SUB"] = 102] = "SUB";
-    TAG_ID[TAG_ID["SUMMARY"] = 103] = "SUMMARY";
-    TAG_ID[TAG_ID["SUP"] = 104] = "SUP";
-    TAG_ID[TAG_ID["TABLE"] = 105] = "TABLE";
-    TAG_ID[TAG_ID["TBODY"] = 106] = "TBODY";
-    TAG_ID[TAG_ID["TEMPLATE"] = 107] = "TEMPLATE";
-    TAG_ID[TAG_ID["TEXTAREA"] = 108] = "TEXTAREA";
-    TAG_ID[TAG_ID["TFOOT"] = 109] = "TFOOT";
-    TAG_ID[TAG_ID["TD"] = 110] = "TD";
-    TAG_ID[TAG_ID["TH"] = 111] = "TH";
-    TAG_ID[TAG_ID["THEAD"] = 112] = "THEAD";
-    TAG_ID[TAG_ID["TITLE"] = 113] = "TITLE";
-    TAG_ID[TAG_ID["TR"] = 114] = "TR";
-    TAG_ID[TAG_ID["TRACK"] = 115] = "TRACK";
-    TAG_ID[TAG_ID["TT"] = 116] = "TT";
-    TAG_ID[TAG_ID["U"] = 117] = "U";
-    TAG_ID[TAG_ID["UL"] = 118] = "UL";
-    TAG_ID[TAG_ID["SVG"] = 119] = "SVG";
-    TAG_ID[TAG_ID["VAR"] = 120] = "VAR";
-    TAG_ID[TAG_ID["WBR"] = 121] = "WBR";
-    TAG_ID[TAG_ID["XMP"] = 122] = "XMP";
-})(TAG_ID = exports.TAG_ID || (exports.TAG_ID = {}));
-const TAG_NAME_TO_ID = new Map([
-    [TAG_NAMES.A, TAG_ID.A],
-    [TAG_NAMES.ADDRESS, TAG_ID.ADDRESS],
-    [TAG_NAMES.ANNOTATION_XML, TAG_ID.ANNOTATION_XML],
-    [TAG_NAMES.APPLET, TAG_ID.APPLET],
-    [TAG_NAMES.AREA, TAG_ID.AREA],
-    [TAG_NAMES.ARTICLE, TAG_ID.ARTICLE],
-    [TAG_NAMES.ASIDE, TAG_ID.ASIDE],
-    [TAG_NAMES.B, TAG_ID.B],
-    [TAG_NAMES.BASE, TAG_ID.BASE],
-    [TAG_NAMES.BASEFONT, TAG_ID.BASEFONT],
-    [TAG_NAMES.BGSOUND, TAG_ID.BGSOUND],
-    [TAG_NAMES.BIG, TAG_ID.BIG],
-    [TAG_NAMES.BLOCKQUOTE, TAG_ID.BLOCKQUOTE],
-    [TAG_NAMES.BODY, TAG_ID.BODY],
-    [TAG_NAMES.BR, TAG_ID.BR],
-    [TAG_NAMES.BUTTON, TAG_ID.BUTTON],
-    [TAG_NAMES.CAPTION, TAG_ID.CAPTION],
-    [TAG_NAMES.CENTER, TAG_ID.CENTER],
-    [TAG_NAMES.CODE, TAG_ID.CODE],
-    [TAG_NAMES.COL, TAG_ID.COL],
-    [TAG_NAMES.COLGROUP, TAG_ID.COLGROUP],
-    [TAG_NAMES.DD, TAG_ID.DD],
-    [TAG_NAMES.DESC, TAG_ID.DESC],
-    [TAG_NAMES.DETAILS, TAG_ID.DETAILS],
-    [TAG_NAMES.DIALOG, TAG_ID.DIALOG],
-    [TAG_NAMES.DIR, TAG_ID.DIR],
-    [TAG_NAMES.DIV, TAG_ID.DIV],
-    [TAG_NAMES.DL, TAG_ID.DL],
-    [TAG_NAMES.DT, TAG_ID.DT],
-    [TAG_NAMES.EM, TAG_ID.EM],
-    [TAG_NAMES.EMBED, TAG_ID.EMBED],
-    [TAG_NAMES.FIELDSET, TAG_ID.FIELDSET],
-    [TAG_NAMES.FIGCAPTION, TAG_ID.FIGCAPTION],
-    [TAG_NAMES.FIGURE, TAG_ID.FIGURE],
-    [TAG_NAMES.FONT, TAG_ID.FONT],
-    [TAG_NAMES.FOOTER, TAG_ID.FOOTER],
-    [TAG_NAMES.FOREIGN_OBJECT, TAG_ID.FOREIGN_OBJECT],
-    [TAG_NAMES.FORM, TAG_ID.FORM],
-    [TAG_NAMES.FRAME, TAG_ID.FRAME],
-    [TAG_NAMES.FRAMESET, TAG_ID.FRAMESET],
-    [TAG_NAMES.H1, TAG_ID.H1],
-    [TAG_NAMES.H2, TAG_ID.H2],
-    [TAG_NAMES.H3, TAG_ID.H3],
-    [TAG_NAMES.H4, TAG_ID.H4],
-    [TAG_NAMES.H5, TAG_ID.H5],
-    [TAG_NAMES.H6, TAG_ID.H6],
-    [TAG_NAMES.HEAD, TAG_ID.HEAD],
-    [TAG_NAMES.HEADER, TAG_ID.HEADER],
-    [TAG_NAMES.HGROUP, TAG_ID.HGROUP],
-    [TAG_NAMES.HR, TAG_ID.HR],
-    [TAG_NAMES.HTML, TAG_ID.HTML],
-    [TAG_NAMES.I, TAG_ID.I],
-    [TAG_NAMES.IMG, TAG_ID.IMG],
-    [TAG_NAMES.IMAGE, TAG_ID.IMAGE],
-    [TAG_NAMES.INPUT, TAG_ID.INPUT],
-    [TAG_NAMES.IFRAME, TAG_ID.IFRAME],
-    [TAG_NAMES.KEYGEN, TAG_ID.KEYGEN],
-    [TAG_NAMES.LABEL, TAG_ID.LABEL],
-    [TAG_NAMES.LI, TAG_ID.LI],
-    [TAG_NAMES.LINK, TAG_ID.LINK],
-    [TAG_NAMES.LISTING, TAG_ID.LISTING],
-    [TAG_NAMES.MAIN, TAG_ID.MAIN],
-    [TAG_NAMES.MALIGNMARK, TAG_ID.MALIGNMARK],
-    [TAG_NAMES.MARQUEE, TAG_ID.MARQUEE],
-    [TAG_NAMES.MATH, TAG_ID.MATH],
-    [TAG_NAMES.MENU, TAG_ID.MENU],
-    [TAG_NAMES.META, TAG_ID.META],
-    [TAG_NAMES.MGLYPH, TAG_ID.MGLYPH],
-    [TAG_NAMES.MI, TAG_ID.MI],
-    [TAG_NAMES.MO, TAG_ID.MO],
-    [TAG_NAMES.MN, TAG_ID.MN],
-    [TAG_NAMES.MS, TAG_ID.MS],
-    [TAG_NAMES.MTEXT, TAG_ID.MTEXT],
-    [TAG_NAMES.NAV, TAG_ID.NAV],
-    [TAG_NAMES.NOBR, TAG_ID.NOBR],
-    [TAG_NAMES.NOFRAMES, TAG_ID.NOFRAMES],
-    [TAG_NAMES.NOEMBED, TAG_ID.NOEMBED],
-    [TAG_NAMES.NOSCRIPT, TAG_ID.NOSCRIPT],
-    [TAG_NAMES.OBJECT, TAG_ID.OBJECT],
-    [TAG_NAMES.OL, TAG_ID.OL],
-    [TAG_NAMES.OPTGROUP, TAG_ID.OPTGROUP],
-    [TAG_NAMES.OPTION, TAG_ID.OPTION],
-    [TAG_NAMES.P, TAG_ID.P],
-    [TAG_NAMES.PARAM, TAG_ID.PARAM],
-    [TAG_NAMES.PLAINTEXT, TAG_ID.PLAINTEXT],
-    [TAG_NAMES.PRE, TAG_ID.PRE],
-    [TAG_NAMES.RB, TAG_ID.RB],
-    [TAG_NAMES.RP, TAG_ID.RP],
-    [TAG_NAMES.RT, TAG_ID.RT],
-    [TAG_NAMES.RTC, TAG_ID.RTC],
-    [TAG_NAMES.RUBY, TAG_ID.RUBY],
-    [TAG_NAMES.S, TAG_ID.S],
-    [TAG_NAMES.SCRIPT, TAG_ID.SCRIPT],
-    [TAG_NAMES.SECTION, TAG_ID.SECTION],
-    [TAG_NAMES.SELECT, TAG_ID.SELECT],
-    [TAG_NAMES.SOURCE, TAG_ID.SOURCE],
-    [TAG_NAMES.SMALL, TAG_ID.SMALL],
-    [TAG_NAMES.SPAN, TAG_ID.SPAN],
-    [TAG_NAMES.STRIKE, TAG_ID.STRIKE],
-    [TAG_NAMES.STRONG, TAG_ID.STRONG],
-    [TAG_NAMES.STYLE, TAG_ID.STYLE],
-    [TAG_NAMES.SUB, TAG_ID.SUB],
-    [TAG_NAMES.SUMMARY, TAG_ID.SUMMARY],
-    [TAG_NAMES.SUP, TAG_ID.SUP],
-    [TAG_NAMES.TABLE, TAG_ID.TABLE],
-    [TAG_NAMES.TBODY, TAG_ID.TBODY],
-    [TAG_NAMES.TEMPLATE, TAG_ID.TEMPLATE],
-    [TAG_NAMES.TEXTAREA, TAG_ID.TEXTAREA],
-    [TAG_NAMES.TFOOT, TAG_ID.TFOOT],
-    [TAG_NAMES.TD, TAG_ID.TD],
-    [TAG_NAMES.TH, TAG_ID.TH],
-    [TAG_NAMES.THEAD, TAG_ID.THEAD],
-    [TAG_NAMES.TITLE, TAG_ID.TITLE],
-    [TAG_NAMES.TR, TAG_ID.TR],
-    [TAG_NAMES.TRACK, TAG_ID.TRACK],
-    [TAG_NAMES.TT, TAG_ID.TT],
-    [TAG_NAMES.U, TAG_ID.U],
-    [TAG_NAMES.UL, TAG_ID.UL],
-    [TAG_NAMES.SVG, TAG_ID.SVG],
-    [TAG_NAMES.VAR, TAG_ID.VAR],
-    [TAG_NAMES.WBR, TAG_ID.WBR],
-    [TAG_NAMES.XMP, TAG_ID.XMP],
-]);
-function getTagID(tagName) {
+const domutils_1 = __nccwpck_require__(1754);
+const htmlparser2_1 = __nccwpck_require__(42);
+const hasOwn = 
+// @ts-expect-error `hasOwn` is a standard object method
+(_a = Object.hasOwn) !== null && _a !== void 0 ? _a : ((object, prop) => Object.prototype.hasOwnProperty.call(object, prop));
+const rspace = /\s+/;
+const dataAttrPrefix = 'data-';
+// Attributes that are booleans
+const rboolean = /^(?:autofocus|autoplay|async|checked|controls|defer|disabled|hidden|loop|multiple|open|readonly|required|scoped|selected)$/i;
+// Matches strings that look like JSON objects or arrays
+const rbrace = /^{[^]*}$|^\[[^]*]$/;
+function getAttr(elem, name, xmlMode) {
     var _a;
-    return (_a = TAG_NAME_TO_ID.get(tagName)) !== null && _a !== void 0 ? _a : TAG_ID.UNKNOWN;
+    if (!elem || !(0, domhandler_1.isTag)(elem))
+        return undefined;
+    (_a = elem.attribs) !== null && _a !== void 0 ? _a : (elem.attribs = {});
+    // Return the entire attribs object if no attribute specified
+    if (!name) {
+        return elem.attribs;
+    }
+    if (hasOwn(elem.attribs, name)) {
+        // Get the (decoded) attribute
+        return !xmlMode && rboolean.test(name) ? name : elem.attribs[name];
+    }
+    // Mimic the DOM and return text content as value for `option's`
+    if (elem.name === 'option' && name === 'value') {
+        return (0, static_js_1.text)(elem.children);
+    }
+    // Mimic DOM with default value for radios/checkboxes
+    if (elem.name === 'input' &&
+        (elem.attribs['type'] === 'radio' || elem.attribs['type'] === 'checkbox') &&
+        name === 'value') {
+        return 'on';
+    }
+    return undefined;
 }
-exports.getTagID = getTagID;
-const $ = TAG_ID;
-exports.SPECIAL_ELEMENTS = {
-    [NS.HTML]: new Set([
-        $.ADDRESS,
-        $.APPLET,
-        $.AREA,
-        $.ARTICLE,
-        $.ASIDE,
-        $.BASE,
-        $.BASEFONT,
-        $.BGSOUND,
-        $.BLOCKQUOTE,
-        $.BODY,
-        $.BR,
-        $.BUTTON,
-        $.CAPTION,
-        $.CENTER,
-        $.COL,
-        $.COLGROUP,
-        $.DD,
-        $.DETAILS,
-        $.DIR,
-        $.DIV,
-        $.DL,
-        $.DT,
-        $.EMBED,
-        $.FIELDSET,
-        $.FIGCAPTION,
-        $.FIGURE,
-        $.FOOTER,
-        $.FORM,
-        $.FRAME,
-        $.FRAMESET,
-        $.H1,
-        $.H2,
-        $.H3,
-        $.H4,
-        $.H5,
-        $.H6,
-        $.HEAD,
-        $.HEADER,
-        $.HGROUP,
-        $.HR,
-        $.HTML,
-        $.IFRAME,
-        $.IMG,
-        $.INPUT,
-        $.LI,
-        $.LINK,
-        $.LISTING,
-        $.MAIN,
-        $.MARQUEE,
-        $.MENU,
-        $.META,
-        $.NAV,
-        $.NOEMBED,
-        $.NOFRAMES,
-        $.NOSCRIPT,
-        $.OBJECT,
-        $.OL,
-        $.P,
-        $.PARAM,
-        $.PLAINTEXT,
-        $.PRE,
-        $.SCRIPT,
-        $.SECTION,
-        $.SELECT,
-        $.SOURCE,
-        $.STYLE,
-        $.SUMMARY,
-        $.TABLE,
-        $.TBODY,
-        $.TD,
-        $.TEMPLATE,
-        $.TEXTAREA,
-        $.TFOOT,
-        $.TH,
-        $.THEAD,
-        $.TITLE,
-        $.TR,
-        $.TRACK,
-        $.UL,
-        $.WBR,
-        $.XMP,
-    ]),
-    [NS.MATHML]: new Set([$.MI, $.MO, $.MN, $.MS, $.MTEXT, $.ANNOTATION_XML]),
-    [NS.SVG]: new Set([$.TITLE, $.FOREIGN_OBJECT, $.DESC]),
-    [NS.XLINK]: new Set(),
-    [NS.XML]: new Set(),
-    [NS.XMLNS]: new Set(),
-};
-function isNumberedHeader(tn) {
-    return tn === $.H1 || tn === $.H2 || tn === $.H3 || tn === $.H4 || tn === $.H5 || tn === $.H6;
+/**
+ * Sets the value of an attribute. The attribute will be deleted if the value is
+ * `null`.
+ *
+ * @private
+ * @param el - The element to set the attribute on.
+ * @param name - The attribute's name.
+ * @param value - The attribute's value.
+ */
+function setAttr(el, name, value) {
+    if (value === null) {
+        removeAttribute(el, name);
+    }
+    else {
+        el.attribs[name] = `${value}`;
+    }
 }
-exports.isNumberedHeader = isNumberedHeader;
-const UNESCAPED_TEXT = new Set([
-    TAG_NAMES.STYLE,
-    TAG_NAMES.SCRIPT,
-    TAG_NAMES.XMP,
-    TAG_NAMES.IFRAME,
-    TAG_NAMES.NOEMBED,
-    TAG_NAMES.NOFRAMES,
-    TAG_NAMES.PLAINTEXT,
-]);
-function hasUnescapedText(tn, scriptingEnabled) {
-    return UNESCAPED_TEXT.has(tn) || (scriptingEnabled && tn === TAG_NAMES.NOSCRIPT);
+function attr(name, value) {
+    // Set the value (with attr map support)
+    if (typeof name === 'object' || value !== undefined) {
+        if (typeof value === 'function') {
+            if (typeof name !== 'string') {
+                {
+                    throw new Error('Bad combination of arguments.');
+                }
+            }
+            return (0, utils_js_1.domEach)(this, (el, i) => {
+                if ((0, domhandler_1.isTag)(el))
+                    setAttr(el, name, value.call(el, i, el.attribs[name]));
+            });
+        }
+        return (0, utils_js_1.domEach)(this, (el) => {
+            if (!(0, domhandler_1.isTag)(el))
+                return;
+            if (typeof name === 'object') {
+                for (const objName of Object.keys(name)) {
+                    const objValue = name[objName];
+                    setAttr(el, objName, objValue);
+                }
+            }
+            else {
+                setAttr(el, name, value);
+            }
+        });
+    }
+    return arguments.length > 1
+        ? this
+        : getAttr(this[0], name, this.options.xmlMode);
 }
-exports.hasUnescapedText = hasUnescapedText;
-//# sourceMappingURL=html.js.map
-
-/***/ }),
-
-/***/ 2517:
-/***/ ((__unused_webpack_module, exports) => {
-
-"use strict";
-
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.getTokenAttr = exports.TokenType = void 0;
-var TokenType;
-(function (TokenType) {
-    TokenType[TokenType["CHARACTER"] = 0] = "CHARACTER";
-    TokenType[TokenType["NULL_CHARACTER"] = 1] = "NULL_CHARACTER";
-    TokenType[TokenType["WHITESPACE_CHARACTER"] = 2] = "WHITESPACE_CHARACTER";
-    TokenType[TokenType["START_TAG"] = 3] = "START_TAG";
-    TokenType[TokenType["END_TAG"] = 4] = "END_TAG";
-    TokenType[TokenType["COMMENT"] = 5] = "COMMENT";
-    TokenType[TokenType["DOCTYPE"] = 6] = "DOCTYPE";
-    TokenType[TokenType["EOF"] = 7] = "EOF";
-    TokenType[TokenType["HIBERNATION"] = 8] = "HIBERNATION";
-})(TokenType = exports.TokenType || (exports.TokenType = {}));
-function getTokenAttr(token, attrName) {
-    for (let i = token.attrs.length - 1; i >= 0; i--) {
-        if (token.attrs[i].name === attrName) {
-            return token.attrs[i].value;
+/**
+ * Gets a node's prop.
+ *
+ * @private
+ * @category Attributes
+ * @param el - Element to get the prop of.
+ * @param name - Name of the prop.
+ * @param xmlMode - Disable handling of special HTML attributes.
+ * @returns The prop's value.
+ */
+function getProp(el, name, xmlMode) {
+    return name in el
+        ? // @ts-expect-error TS doesn't like us accessing the value directly here.
+            el[name]
+        : !xmlMode && rboolean.test(name)
+            ? getAttr(el, name, false) !== undefined
+            : getAttr(el, name, xmlMode);
+}
+/**
+ * Sets the value of a prop.
+ *
+ * @private
+ * @param el - The element to set the prop on.
+ * @param name - The prop's name.
+ * @param value - The prop's value.
+ * @param xmlMode - Disable handling of special HTML attributes.
+ */
+function setProp(el, name, value, xmlMode) {
+    if (name in el) {
+        // @ts-expect-error Overriding value
+        el[name] = value;
+    }
+    else {
+        setAttr(el, name, !xmlMode && rboolean.test(name)
+            ? value
+                ? ''
+                : null
+            : `${value}`);
+    }
+}
+function prop(name, value) {
+    var _a;
+    if (typeof name === 'string' && value === undefined) {
+        const el = this[0];
+        if (!el)
+            return undefined;
+        switch (name) {
+            case 'style': {
+                const property = this.css();
+                const keys = Object.keys(property);
+                for (let i = 0; i < keys.length; i++) {
+                    property[i] = keys[i];
+                }
+                property.length = keys.length;
+                return property;
+            }
+            case 'tagName':
+            case 'nodeName': {
+                if (!(0, domhandler_1.isTag)(el))
+                    return undefined;
+                return el.name.toUpperCase();
+            }
+            case 'href':
+            case 'src': {
+                if (!(0, domhandler_1.isTag)(el))
+                    return undefined;
+                const prop = (_a = el.attribs) === null || _a === void 0 ? void 0 : _a[name];
+                if (typeof URL !== 'undefined' &&
+                    ((name === 'href' && (el.tagName === 'a' || el.tagName === 'link')) ||
+                        (name === 'src' &&
+                            (el.tagName === 'img' ||
+                                el.tagName === 'iframe' ||
+                                el.tagName === 'audio' ||
+                                el.tagName === 'video' ||
+                                el.tagName === 'source'))) &&
+                    prop !== undefined &&
+                    this.options.baseURI) {
+                    return new URL(prop, this.options.baseURI).href;
+                }
+                return prop;
+            }
+            case 'innerText': {
+                return (0, domutils_1.innerText)(el);
+            }
+            case 'textContent': {
+                return (0, domutils_1.textContent)(el);
+            }
+            case 'outerHTML': {
+                if (el.type === htmlparser2_1.ElementType.Root)
+                    return this.html();
+                return this.clone().wrap('<container />').parent().html();
+            }
+            case 'innerHTML': {
+                return this.html();
+            }
+            default: {
+                if (!(0, domhandler_1.isTag)(el))
+                    return undefined;
+                return getProp(el, name, this.options.xmlMode);
+            }
         }
     }
-    return null;
+    if (typeof name === 'object' || value !== undefined) {
+        if (typeof value === 'function') {
+            if (typeof name === 'object') {
+                throw new TypeError('Bad combination of arguments.');
+            }
+            return (0, utils_js_1.domEach)(this, (el, i) => {
+                if ((0, domhandler_1.isTag)(el)) {
+                    setProp(el, name, value.call(el, i, getProp(el, name, this.options.xmlMode)), this.options.xmlMode);
+                }
+            });
+        }
+        return (0, utils_js_1.domEach)(this, (el) => {
+            if (!(0, domhandler_1.isTag)(el))
+                return;
+            if (typeof name === 'object') {
+                for (const key of Object.keys(name)) {
+                    const val = name[key];
+                    setProp(el, key, val, this.options.xmlMode);
+                }
+            }
+            else {
+                setProp(el, name, value, this.options.xmlMode);
+            }
+        });
+    }
+    return undefined;
 }
-exports.getTokenAttr = getTokenAttr;
-//# sourceMappingURL=token.js.map
+/**
+ * Sets the value of a data attribute.
+ *
+ * @private
+ * @param elem - The element to set the data attribute on.
+ * @param name - The data attribute's name.
+ * @param value - The data attribute's value.
+ */
+function setData(elem, name, value) {
+    var _a;
+    (_a = elem.data) !== null && _a !== void 0 ? _a : (elem.data = {});
+    if (typeof name === 'object')
+        Object.assign(elem.data, name);
+    else if (typeof name === 'string' && value !== undefined) {
+        elem.data[name] = value;
+    }
+}
+/**
+ * Read _all_ HTML5 `data-*` attributes from the equivalent HTML5 `data-*`
+ * attribute, and cache the value in the node's internal data store.
+ *
+ * @private
+ * @category Attributes
+ * @param el - Element to get the data attribute of.
+ * @returns A map with all of the data attributes.
+ */
+function readAllData(el) {
+    for (const domName of Object.keys(el.attribs)) {
+        if (!domName.startsWith(dataAttrPrefix)) {
+            continue;
+        }
+        const jsName = (0, utils_js_1.camelCase)(domName.slice(dataAttrPrefix.length));
+        if (!hasOwn(el.data, jsName)) {
+            el.data[jsName] = parseDataValue(el.attribs[domName]);
+        }
+    }
+    return el.data;
+}
+/**
+ * Read the specified attribute from the equivalent HTML5 `data-*` attribute,
+ * and (if present) cache the value in the node's internal data store.
+ *
+ * @private
+ * @category Attributes
+ * @param el - Element to get the data attribute of.
+ * @param name - Name of the data attribute.
+ * @returns The data attribute's value.
+ */
+function readData(el, name) {
+    const domName = dataAttrPrefix + (0, utils_js_1.cssCase)(name);
+    const data = el.data;
+    if (hasOwn(data, name)) {
+        return data[name];
+    }
+    if (hasOwn(el.attribs, domName)) {
+        return (data[name] = parseDataValue(el.attribs[domName]));
+    }
+    return undefined;
+}
+/**
+ * Coerce string data-* attributes to their corresponding JavaScript primitives.
+ *
+ * @private
+ * @category Attributes
+ * @param value - The value to parse.
+ * @returns The parsed value.
+ */
+function parseDataValue(value) {
+    if (value === 'null')
+        return null;
+    if (value === 'true')
+        return true;
+    if (value === 'false')
+        return false;
+    const num = Number(value);
+    if (value === String(num))
+        return num;
+    if (rbrace.test(value)) {
+        try {
+            return JSON.parse(value);
+        }
+        catch {
+            /* Ignore */
+        }
+    }
+    return value;
+}
+function data(name, value) {
+    var _a;
+    const elem = this[0];
+    if (!elem || !(0, domhandler_1.isTag)(elem))
+        return;
+    const dataEl = elem;
+    (_a = dataEl.data) !== null && _a !== void 0 ? _a : (dataEl.data = {});
+    // Return the entire data object if no data specified
+    if (name == null) {
+        return readAllData(dataEl);
+    }
+    // Set the value (with attr map support)
+    if (typeof name === 'object' || value !== undefined) {
+        (0, utils_js_1.domEach)(this, (el) => {
+            if ((0, domhandler_1.isTag)(el)) {
+                if (typeof name === 'object')
+                    setData(el, name);
+                else
+                    setData(el, name, value);
+            }
+        });
+        return this;
+    }
+    return readData(dataEl, name);
+}
+function val(value) {
+    const querying = arguments.length === 0;
+    const element = this[0];
+    if (!element || !(0, domhandler_1.isTag)(element))
+        return querying ? undefined : this;
+    switch (element.name) {
+        case 'textarea': {
+            return this.text(value);
+        }
+        case 'select': {
+            const option = this.find('option:selected');
+            if (!querying) {
+                if (this.attr('multiple') == null && typeof value === 'object') {
+                    return this;
+                }
+                this.find('option').removeAttr('selected');
+                const values = typeof value === 'object' ? value : [value];
+                for (const val of values) {
+                    this.find(`option[value="${val}"]`).attr('selected', '');
+                }
+                return this;
+            }
+            return this.attr('multiple')
+                ? option.toArray().map((el) => (0, static_js_1.text)(el.children))
+                : option.attr('value');
+        }
+        case 'button':
+        case 'input':
+        case 'option': {
+            return querying
+                ? this.attr('value')
+                : this.attr('value', value);
+        }
+    }
+    return undefined;
+}
+/**
+ * Remove an attribute.
+ *
+ * @private
+ * @param elem - Node to remove attribute from.
+ * @param name - Name of the attribute to remove.
+ */
+function removeAttribute(elem, name) {
+    if (!elem.attribs || !hasOwn(elem.attribs, name))
+        return;
+    delete elem.attribs[name];
+}
+/**
+ * Splits a space-separated list of names to individual names.
+ *
+ * @category Attributes
+ * @param names - Names to split.
+ * @returns - Split names.
+ */
+function splitNames(names) {
+    return names ? names.trim().split(rspace) : [];
+}
+/**
+ * Method for removing attributes by `name`.
+ *
+ * @category Attributes
+ * @example
+ *
+ * ```js
+ * $('.pear').removeAttr('class').prop('outerHTML');
+ * //=> <li>Pear</li>
+ *
+ * $('.apple').attr('id', 'favorite');
+ * $('.apple').removeAttr('id class').prop('outerHTML');
+ * //=> <li>Apple</li>
+ * ```
+ *
+ * @param name - Name of the attribute.
+ * @returns The instance itself.
+ * @see {@link https://api.jquery.com/removeAttr/}
+ */
+function removeAttr(name) {
+    const attrNames = splitNames(name);
+    for (const attrName of attrNames) {
+        (0, utils_js_1.domEach)(this, (elem) => {
+            if ((0, domhandler_1.isTag)(elem))
+                removeAttribute(elem, attrName);
+        });
+    }
+    return this;
+}
+/**
+ * Check to see if _any_ of the matched elements have the given `className`.
+ *
+ * @category Attributes
+ * @example
+ *
+ * ```js
+ * $('.pear').hasClass('pear');
+ * //=> true
+ *
+ * $('apple').hasClass('fruit');
+ * //=> false
+ *
+ * $('li').hasClass('pear');
+ * //=> true
+ * ```
+ *
+ * @param className - Name of the class.
+ * @returns Indicates if an element has the given `className`.
+ * @see {@link https://api.jquery.com/hasClass/}
+ */
+function hasClass(className) {
+    return this.toArray().some((elem) => {
+        const clazz = (0, domhandler_1.isTag)(elem) && elem.attribs['class'];
+        let idx = -1;
+        if (clazz && className.length > 0) {
+            while ((idx = clazz.indexOf(className, idx + 1)) > -1) {
+                const end = idx + className.length;
+                if ((idx === 0 || rspace.test(clazz[idx - 1])) &&
+                    (end === clazz.length || rspace.test(clazz[end]))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    });
+}
+/**
+ * Adds class(es) to all of the matched elements. Also accepts a `function`.
+ *
+ * @category Attributes
+ * @example
+ *
+ * ```js
+ * $('.pear').addClass('fruit').prop('outerHTML');
+ * //=> <li class="pear fruit">Pear</li>
+ *
+ * $('.apple').addClass('fruit red').prop('outerHTML');
+ * //=> <li class="apple fruit red">Apple</li>
+ * ```
+ *
+ * @param value - Name of new class.
+ * @returns The instance itself.
+ * @see {@link https://api.jquery.com/addClass/}
+ */
+function addClass(value) {
+    // Support functions
+    if (typeof value === 'function') {
+        return (0, utils_js_1.domEach)(this, (el, i) => {
+            if ((0, domhandler_1.isTag)(el)) {
+                const className = el.attribs['class'] || '';
+                addClass.call([el], value.call(el, i, className));
+            }
+        });
+    }
+    // Return if no value or not a string or function
+    if (!value || typeof value !== 'string')
+        return this;
+    const classNames = value.split(rspace);
+    const numElements = this.length;
+    for (let i = 0; i < numElements; i++) {
+        const el = this[i];
+        // If selected element isn't a tag, move on
+        if (!(0, domhandler_1.isTag)(el))
+            continue;
+        // If we don't already have classes — always set xmlMode to false here, as it doesn't matter for classes
+        const className = getAttr(el, 'class', false);
+        if (className) {
+            let setClass = ` ${className} `;
+            // Check if class already exists
+            for (const cn of classNames) {
+                const appendClass = `${cn} `;
+                if (!setClass.includes(` ${appendClass}`))
+                    setClass += appendClass;
+            }
+            setAttr(el, 'class', setClass.trim());
+        }
+        else {
+            setAttr(el, 'class', classNames.join(' ').trim());
+        }
+    }
+    return this;
+}
+/**
+ * Removes one or more space-separated classes from the selected elements. If no
+ * `className` is defined, all classes will be removed. Also accepts a
+ * `function`.
+ *
+ * @category Attributes
+ * @example
+ *
+ * ```js
+ * $('.pear').removeClass('pear').prop('outerHTML');
+ * //=> <li class="">Pear</li>
+ *
+ * $('.apple').addClass('red').removeClass().prop('outerHTML');
+ * //=> <li class="">Apple</li>
+ * ```
+ *
+ * @param name - Name of the class. If not specified, removes all elements.
+ * @returns The instance itself.
+ * @see {@link https://api.jquery.com/removeClass/}
+ */
+function removeClass(name) {
+    // Handle if value is a function
+    if (typeof name === 'function') {
+        return (0, utils_js_1.domEach)(this, (el, i) => {
+            if ((0, domhandler_1.isTag)(el)) {
+                removeClass.call([el], name.call(el, i, el.attribs['class'] || ''));
+            }
+        });
+    }
+    const classes = splitNames(name);
+    const numClasses = classes.length;
+    const removeAll = arguments.length === 0;
+    return (0, utils_js_1.domEach)(this, (el) => {
+        if (!(0, domhandler_1.isTag)(el))
+            return;
+        if (removeAll) {
+            // Short circuit the remove all case as this is the nice one
+            el.attribs['class'] = '';
+        }
+        else {
+            const elClasses = splitNames(el.attribs['class']);
+            let changed = false;
+            for (let j = 0; j < numClasses; j++) {
+                const index = elClasses.indexOf(classes[j]);
+                if (index !== -1) {
+                    elClasses.splice(index, 1);
+                    changed = true;
+                    /*
+                     * We have to do another pass to ensure that there are not duplicate
+                     * classes listed
+                     */
+                    j--;
+                }
+            }
+            if (changed) {
+                el.attribs['class'] = elClasses.join(' ');
+            }
+        }
+    });
+}
+/**
+ * Add or remove class(es) from the matched elements, depending on either the
+ * class's presence or the value of the switch argument. Also accepts a
+ * `function`.
+ *
+ * @category Attributes
+ * @example
+ *
+ * ```js
+ * $('.apple.green').toggleClass('fruit green red').prop('outerHTML');
+ * //=> <li class="apple fruit red">Apple</li>
+ *
+ * $('.apple.green').toggleClass('fruit green red', true).prop('outerHTML');
+ * //=> <li class="apple green fruit red">Apple</li>
+ * ```
+ *
+ * @param value - Name of the class. Can also be a function.
+ * @param stateVal - If specified the state of the class.
+ * @returns The instance itself.
+ * @see {@link https://api.jquery.com/toggleClass/}
+ */
+function toggleClass(value, stateVal) {
+    // Support functions
+    if (typeof value === 'function') {
+        return (0, utils_js_1.domEach)(this, (el, i) => {
+            if ((0, domhandler_1.isTag)(el)) {
+                toggleClass.call([el], value.call(el, i, el.attribs['class'] || '', stateVal), stateVal);
+            }
+        });
+    }
+    // Return if no value or not a string or function
+    if (!value || typeof value !== 'string')
+        return this;
+    const classNames = value.split(rspace);
+    const numClasses = classNames.length;
+    const state = typeof stateVal === 'boolean' ? (stateVal ? 1 : -1) : 0;
+    const numElements = this.length;
+    for (let i = 0; i < numElements; i++) {
+        const el = this[i];
+        // If selected element isn't a tag, move on
+        if (!(0, domhandler_1.isTag)(el))
+            continue;
+        const elementClasses = splitNames(el.attribs['class']);
+        // Check if class already exists
+        for (let j = 0; j < numClasses; j++) {
+            // Check if the class name is currently defined
+            const index = elementClasses.indexOf(classNames[j]);
+            // Add if stateValue === true or we are toggling and there is no value
+            if (state >= 0 && index === -1) {
+                elementClasses.push(classNames[j]);
+            }
+            else if (state <= 0 && index !== -1) {
+                // Otherwise remove but only if the item exists
+                elementClasses.splice(index, 1);
+            }
+        }
+        el.attribs['class'] = elementClasses.join(' ');
+    }
+    return this;
+}
+//# sourceMappingURL=attributes.js.map
 
 /***/ }),
 
-/***/ 6585:
-/***/ ((__unused_webpack_module, exports) => {
-
-"use strict";
-
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.isUndefinedCodePoint = exports.isControlCodePoint = exports.getSurrogatePairCodePoint = exports.isSurrogatePair = exports.isSurrogate = exports.SEQUENCES = exports.CODE_POINTS = exports.REPLACEMENT_CHARACTER = void 0;
-const UNDEFINED_CODE_POINTS = new Set([
-    65534, 65535, 131070, 131071, 196606, 196607, 262142, 262143, 327678, 327679, 393214,
-    393215, 458750, 458751, 524286, 524287, 589822, 589823, 655358, 655359, 720894,
-    720895, 786430, 786431, 851966, 851967, 917502, 917503, 983038, 983039, 1048574,
-    1048575, 1114110, 1114111,
-]);
-exports.REPLACEMENT_CHARACTER = '\uFFFD';
-var CODE_POINTS;
-(function (CODE_POINTS) {
-    CODE_POINTS[CODE_POINTS["EOF"] = -1] = "EOF";
-    CODE_POINTS[CODE_POINTS["NULL"] = 0] = "NULL";
-    CODE_POINTS[CODE_POINTS["TABULATION"] = 9] = "TABULATION";
-    CODE_POINTS[CODE_POINTS["CARRIAGE_RETURN"] = 13] = "CARRIAGE_RETURN";
-    CODE_POINTS[CODE_POINTS["LINE_FEED"] = 10] = "LINE_FEED";
-    CODE_POINTS[CODE_POINTS["FORM_FEED"] = 12] = "FORM_FEED";
-    CODE_POINTS[CODE_POINTS["SPACE"] = 32] = "SPACE";
-    CODE_POINTS[CODE_POINTS["EXCLAMATION_MARK"] = 33] = "EXCLAMATION_MARK";
-    CODE_POINTS[CODE_POINTS["QUOTATION_MARK"] = 34] = "QUOTATION_MARK";
-    CODE_POINTS[CODE_POINTS["NUMBER_SIGN"] = 35] = "NUMBER_SIGN";
-    CODE_POINTS[CODE_POINTS["AMPERSAND"] = 38] = "AMPERSAND";
-    CODE_POINTS[CODE_POINTS["APOSTROPHE"] = 39] = "APOSTROPHE";
-    CODE_POINTS[CODE_POINTS["HYPHEN_MINUS"] = 45] = "HYPHEN_MINUS";
-    CODE_POINTS[CODE_POINTS["SOLIDUS"] = 47] = "SOLIDUS";
-    CODE_POINTS[CODE_POINTS["DIGIT_0"] = 48] = "DIGIT_0";
-    CODE_POINTS[CODE_POINTS["DIGIT_9"] = 57] = "DIGIT_9";
-    CODE_POINTS[CODE_POINTS["SEMICOLON"] = 59] = "SEMICOLON";
-    CODE_POINTS[CODE_POINTS["LESS_THAN_SIGN"] = 60] = "LESS_THAN_SIGN";
-    CODE_POINTS[CODE_POINTS["EQUALS_SIGN"] = 61] = "EQUALS_SIGN";
-    CODE_POINTS[CODE_POINTS["GREATER_THAN_SIGN"] = 62] = "GREATER_THAN_SIGN";
-    CODE_POINTS[CODE_POINTS["QUESTION_MARK"] = 63] = "QUESTION_MARK";
-    CODE_POINTS[CODE_POINTS["LATIN_CAPITAL_A"] = 65] = "LATIN_CAPITAL_A";
-    CODE_POINTS[CODE_POINTS["LATIN_CAPITAL_F"] = 70] = "LATIN_CAPITAL_F";
-    CODE_POINTS[CODE_POINTS["LATIN_CAPITAL_X"] = 88] = "LATIN_CAPITAL_X";
-    CODE_POINTS[CODE_POINTS["LATIN_CAPITAL_Z"] = 90] = "LATIN_CAPITAL_Z";
-    CODE_POINTS[CODE_POINTS["RIGHT_SQUARE_BRACKET"] = 93] = "RIGHT_SQUARE_BRACKET";
-    CODE_POINTS[CODE_POINTS["GRAVE_ACCENT"] = 96] = "GRAVE_ACCENT";
-    CODE_POINTS[CODE_POINTS["LATIN_SMALL_A"] = 97] = "LATIN_SMALL_A";
-    CODE_POINTS[CODE_POINTS["LATIN_SMALL_F"] = 102] = "LATIN_SMALL_F";
-    CODE_POINTS[CODE_POINTS["LATIN_SMALL_X"] = 120] = "LATIN_SMALL_X";
-    CODE_POINTS[CODE_POINTS["LATIN_SMALL_Z"] = 122] = "LATIN_SMALL_Z";
-    CODE_POINTS[CODE_POINTS["REPLACEMENT_CHARACTER"] = 65533] = "REPLACEMENT_CHARACTER";
-})(CODE_POINTS = exports.CODE_POINTS || (exports.CODE_POINTS = {}));
-exports.SEQUENCES = {
-    DASH_DASH: '--',
-    CDATA_START: '[CDATA[',
-    DOCTYPE: 'doctype',
-    SCRIPT: 'script',
-    PUBLIC: 'public',
-    SYSTEM: 'system',
-};
-//Surrogates
-function isSurrogate(cp) {
-    return cp >= 55296 && cp <= 57343;
-}
-exports.isSurrogate = isSurrogate;
-function isSurrogatePair(cp) {
-    return cp >= 56320 && cp <= 57343;
-}
-exports.isSurrogatePair = isSurrogatePair;
-function getSurrogatePairCodePoint(cp1, cp2) {
-    return (cp1 - 55296) * 1024 + 9216 + cp2;
-}
-exports.getSurrogatePairCodePoint = getSurrogatePairCodePoint;
-//NOTE: excluding NULL and ASCII whitespace
-function isControlCodePoint(cp) {
-    return ((cp !== 0x20 && cp !== 0x0a && cp !== 0x0d && cp !== 0x09 && cp !== 0x0c && cp >= 0x01 && cp <= 0x1f) ||
-        (cp >= 0x7f && cp <= 0x9f));
-}
-exports.isControlCodePoint = isControlCodePoint;
-function isUndefinedCodePoint(cp) {
-    return (cp >= 64976 && cp <= 65007) || UNDEFINED_CODE_POINTS.has(cp);
-}
-exports.isUndefinedCodePoint = isUndefinedCodePoint;
-//# sourceMappingURL=unicode.js.map
-
-/***/ }),
-
-/***/ 3095:
+/***/ 9172:
 /***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
 
 "use strict";
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.parseFragment = exports.parse = exports.TokenizerMode = exports.Tokenizer = exports.Token = exports.html = exports.foreignContent = exports.ErrorCodes = exports.serializeOuter = exports.serialize = exports.Parser = exports.defaultTreeAdapter = void 0;
-const index_js_1 = __nccwpck_require__(6261);
-var default_js_1 = __nccwpck_require__(153);
-Object.defineProperty(exports, "defaultTreeAdapter", ({ enumerable: true, get: function () { return default_js_1.defaultTreeAdapter; } }));
-var index_js_2 = __nccwpck_require__(6261);
-Object.defineProperty(exports, "Parser", ({ enumerable: true, get: function () { return index_js_2.Parser; } }));
-var index_js_3 = __nccwpck_require__(3094);
-Object.defineProperty(exports, "serialize", ({ enumerable: true, get: function () { return index_js_3.serialize; } }));
-Object.defineProperty(exports, "serializeOuter", ({ enumerable: true, get: function () { return index_js_3.serializeOuter; } }));
-var error_codes_js_1 = __nccwpck_require__(4215);
-Object.defineProperty(exports, "ErrorCodes", ({ enumerable: true, get: function () { return error_codes_js_1.ERR; } }));
-/** @internal */
-exports.foreignContent = __nccwpck_require__(9083);
-/** @internal */
-exports.html = __nccwpck_require__(4625);
-/** @internal */
-exports.Token = __nccwpck_require__(2517);
-/** @internal */
-var index_js_4 = __nccwpck_require__(1263);
-Object.defineProperty(exports, "Tokenizer", ({ enumerable: true, get: function () { return index_js_4.Tokenizer; } }));
-Object.defineProperty(exports, "TokenizerMode", ({ enumerable: true, get: function () { return index_js_4.TokenizerMode; } }));
-// Shorthands
+exports.css = css;
+const utils_js_1 = __nccwpck_require__(4130);
+const domhandler_1 = __nccwpck_require__(4038);
 /**
- * Parses an HTML string.
+ * Set multiple CSS properties for every matched element.
  *
- * @param html Input HTML string.
- * @param options Parsing options.
- * @returns Document
+ * @category CSS
+ * @param prop - The names of the properties.
+ * @param val - The new values.
+ * @returns The instance itself.
+ * @see {@link https://api.jquery.com/css/}
+ */
+function css(prop, val) {
+    if ((prop != null && val != null) ||
+        // When `prop` is a "plain" object
+        (typeof prop === 'object' && !Array.isArray(prop))) {
+        return (0, utils_js_1.domEach)(this, (el, i) => {
+            if ((0, domhandler_1.isTag)(el)) {
+                // `prop` can't be an array here anymore.
+                setCss(el, prop, val, i);
+            }
+        });
+    }
+    if (this.length === 0) {
+        return undefined;
+    }
+    return getCss(this[0], prop);
+}
+/**
+ * Set styles of all elements.
+ *
+ * @private
+ * @param el - Element to set style of.
+ * @param prop - Name of property.
+ * @param value - Value to set property to.
+ * @param idx - Optional index within the selection.
+ */
+function setCss(el, prop, value, idx) {
+    if (typeof prop === 'string') {
+        const styles = getCss(el);
+        const val = typeof value === 'function' ? value.call(el, idx, styles[prop]) : value;
+        if (val === '') {
+            delete styles[prop];
+        }
+        else if (val != null) {
+            styles[prop] = val;
+        }
+        el.attribs['style'] = stringify(styles);
+    }
+    else if (typeof prop === 'object') {
+        const keys = Object.keys(prop);
+        for (let i = 0; i < keys.length; i++) {
+            const k = keys[i];
+            setCss(el, k, prop[k], i);
+        }
+    }
+}
+function getCss(el, prop) {
+    if (!el || !(0, domhandler_1.isTag)(el))
+        return;
+    const styles = parse(el.attribs['style']);
+    if (typeof prop === 'string') {
+        return styles[prop];
+    }
+    if (Array.isArray(prop)) {
+        const newStyles = {};
+        for (const item of prop) {
+            if (styles[item] != null) {
+                newStyles[item] = styles[item];
+            }
+        }
+        return newStyles;
+    }
+    return styles;
+}
+/**
+ * Stringify `obj` to styles.
+ *
+ * @private
+ * @category CSS
+ * @param obj - Object to stringify.
+ * @returns The serialized styles.
+ */
+function stringify(obj) {
+    return Object.keys(obj).reduce((str, prop) => `${str}${str ? ' ' : ''}${prop}: ${obj[prop]};`, '');
+}
+/**
+ * Parse `styles`.
+ *
+ * @private
+ * @category CSS
+ * @param styles - Styles to be parsed.
+ * @returns The parsed styles.
+ */
+function parse(styles) {
+    styles = (styles || '').trim();
+    if (!styles)
+        return {};
+    const obj = {};
+    let key;
+    for (const str of styles.split(';')) {
+        const n = str.indexOf(':');
+        // If there is no :, or if it is the first/last character, add to the previous item's value
+        if (n < 1 || n === str.length - 1) {
+            const trimmed = str.trimEnd();
+            if (trimmed.length > 0 && key !== undefined) {
+                obj[key] += `;${trimmed}`;
+            }
+        }
+        else {
+            key = str.slice(0, n).trim();
+            obj[key] = str.slice(n + 1).trim();
+        }
+    }
+    return obj;
+}
+//# sourceMappingURL=css.js.map
+
+/***/ }),
+
+/***/ 2907:
+/***/ ((__unused_webpack_module, exports) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.extract = extract;
+function getExtractDescr(descr) {
+    var _a;
+    if (typeof descr === 'string') {
+        return { selector: descr, value: 'textContent' };
+    }
+    return {
+        selector: descr.selector,
+        value: (_a = descr.value) !== null && _a !== void 0 ? _a : 'textContent',
+    };
+}
+/**
+ * Extract multiple values from a document, and store them in an object.
+ *
+ * @param map - An object containing key-value pairs. The keys are the names of
+ *   the properties to be created on the object, and the values are the
+ *   selectors to be used to extract the values.
+ * @returns An object containing the extracted values.
+ */
+function extract(map) {
+    const ret = {};
+    for (const key in map) {
+        const descr = map[key];
+        const isArray = Array.isArray(descr);
+        const { selector, value } = getExtractDescr(isArray ? descr[0] : descr);
+        const fn = typeof value === 'function'
+            ? value
+            : typeof value === 'string'
+                ? (el) => this._make(el).prop(value)
+                : (el) => this._make(el).extract(value);
+        if (isArray) {
+            ret[key] = this._findBySelector(selector, Number.POSITIVE_INFINITY)
+                .map((_, el) => fn(el, key, ret))
+                .get();
+        }
+        else {
+            const $ = this._findBySelector(selector, 1);
+            ret[key] = $.length > 0 ? fn($[0], key, ret) : undefined;
+        }
+    }
+    return ret;
+}
+//# sourceMappingURL=extract.js.map
+
+/***/ }),
+
+/***/ 3539:
+/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.serialize = serialize;
+exports.serializeArray = serializeArray;
+const domhandler_1 = __nccwpck_require__(4038);
+/*
+ * https://github.com/jquery/jquery/blob/2.1.3/src/manipulation/var/rcheckableType.js
+ * https://github.com/jquery/jquery/blob/2.1.3/src/serialize.js
+ */
+const submittableSelector = 'input,select,textarea,keygen';
+const r20 = /%20/g;
+const rCRLF = /\r?\n/g;
+/**
+ * Encode a set of form elements as a string for submission.
+ *
+ * @category Forms
+ * @example
+ *
+ * ```js
+ * $('<form><input name="foo" value="bar" /></form>').serialize();
+ * //=> 'foo=bar'
+ * ```
+ *
+ * @returns The serialized form.
+ * @see {@link https://api.jquery.com/serialize/}
+ */
+function serialize() {
+    // Convert form elements into name/value objects
+    const arr = this.serializeArray();
+    // Serialize each element into a key/value string
+    const retArr = arr.map((data) => `${encodeURIComponent(data.name)}=${encodeURIComponent(data.value)}`);
+    // Return the resulting serialization
+    return retArr.join('&').replace(r20, '+');
+}
+/**
+ * Encode a set of form elements as an array of names and values.
+ *
+ * @category Forms
+ * @example
+ *
+ * ```js
+ * $('<form><input name="foo" value="bar" /></form>').serializeArray();
+ * //=> [ { name: 'foo', value: 'bar' } ]
+ * ```
+ *
+ * @returns The serialized form.
+ * @see {@link https://api.jquery.com/serializeArray/}
+ */
+function serializeArray() {
+    // Resolve all form elements from either forms or collections of form elements
+    return this.map((_, elem) => {
+        const $elem = this._make(elem);
+        if ((0, domhandler_1.isTag)(elem) && elem.name === 'form') {
+            return $elem.find(submittableSelector).toArray();
+        }
+        return $elem.filter(submittableSelector).toArray();
+    })
+        .filter(
+    // Verify elements have a name (`attr.name`) and are not disabled (`:enabled`)
+    '[name!=""]:enabled' +
+        // And cannot be clicked (`[type=submit]`) or are used in `x-www-form-urlencoded` (`[type=file]`)
+        ':not(:submit, :button, :image, :reset, :file)' +
+        // And are either checked/don't have a checkable state
+        ':matches([checked], :not(:checkbox, :radio))')
+        .map((_, elem) => {
+        var _a;
+        const $elem = this._make(elem);
+        const name = $elem.attr('name'); // We have filtered for elements with a name before.
+        // If there is no value set (e.g. `undefined`, `null`), then default value to empty
+        const value = (_a = $elem.val()) !== null && _a !== void 0 ? _a : '';
+        // If we have an array of values (e.g. `<select multiple>`), return an array of key/value pairs
+        if (Array.isArray(value)) {
+            return value.map((val) => 
+            /*
+             * We trim replace any line endings (e.g. `\r` or `\r\n` with `\r\n`) to guarantee consistency across platforms
+             * These can occur inside of `<textarea>'s`
+             */
+            ({ name, value: val.replace(rCRLF, '\r\n') }));
+        }
+        // Otherwise (e.g. `<input type="text">`, return only one key/value pair
+        return { name, value: value.replace(rCRLF, '\r\n') };
+    })
+        .toArray();
+}
+//# sourceMappingURL=forms.js.map
+
+/***/ }),
+
+/***/ 3683:
+/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
+
+"use strict";
+
+/**
+ * Methods for modifying the DOM structure.
+ *
+ * @module cheerio/manipulation
+ */
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.wrapInner = exports.wrap = exports.prepend = exports.append = void 0;
+exports._makeDomArray = _makeDomArray;
+exports.appendTo = appendTo;
+exports.prependTo = prependTo;
+exports.unwrap = unwrap;
+exports.wrapAll = wrapAll;
+exports.after = after;
+exports.insertAfter = insertAfter;
+exports.before = before;
+exports.insertBefore = insertBefore;
+exports.remove = remove;
+exports.replaceWith = replaceWith;
+exports.empty = empty;
+exports.html = html;
+exports.toString = toString;
+exports.text = text;
+exports.clone = clone;
+const domhandler_1 = __nccwpck_require__(4038);
+const parse_js_1 = __nccwpck_require__(4261);
+const static_js_1 = __nccwpck_require__(9889);
+const utils_js_1 = __nccwpck_require__(4130);
+const domutils_1 = __nccwpck_require__(1754);
+const htmlparser2_1 = __nccwpck_require__(42);
+/**
+ * Create an array of nodes, recursing into arrays and parsing strings if
+ * necessary.
+ *
+ * @private
+ * @category Manipulation
+ * @param elem - Elements to make an array of.
+ * @param clone - Optionally clone nodes.
+ * @returns The array of nodes.
+ */
+function _makeDomArray(elem, clone) {
+    if (elem == null) {
+        return [];
+    }
+    if (typeof elem === 'string') {
+        return this._parse(elem, this.options, false, null).children.slice(0);
+    }
+    if ('length' in elem) {
+        if (elem.length === 1) {
+            return this._makeDomArray(elem[0], clone);
+        }
+        const result = [];
+        for (let i = 0; i < elem.length; i++) {
+            const el = elem[i];
+            if (typeof el === 'object') {
+                if (el == null) {
+                    continue;
+                }
+                if (!('length' in el)) {
+                    result.push(clone ? (0, domhandler_1.cloneNode)(el, true) : el);
+                    continue;
+                }
+            }
+            result.push(...this._makeDomArray(el, clone));
+        }
+        return result;
+    }
+    return [clone ? (0, domhandler_1.cloneNode)(elem, true) : elem];
+}
+function _insert(concatenator) {
+    return function (...elems) {
+        const lastIdx = this.length - 1;
+        return (0, utils_js_1.domEach)(this, (el, i) => {
+            if (!(0, domhandler_1.hasChildren)(el))
+                return;
+            const domSrc = typeof elems[0] === 'function'
+                ? elems[0].call(el, i, this._render(el.children))
+                : elems;
+            const dom = this._makeDomArray(domSrc, i < lastIdx);
+            concatenator(dom, el.children, el);
+        });
+    };
+}
+/**
+ * Modify an array in-place, removing some number of elements and adding new
+ * elements directly following them.
+ *
+ * @private
+ * @category Manipulation
+ * @param array - Target array to splice.
+ * @param spliceIdx - Index at which to begin changing the array.
+ * @param spliceCount - Number of elements to remove from the array.
+ * @param newElems - Elements to insert into the array.
+ * @param parent - The parent of the node.
+ * @returns The spliced array.
+ */
+function uniqueSplice(array, spliceIdx, spliceCount, newElems, parent) {
+    var _a, _b;
+    const spliceArgs = [
+        spliceIdx,
+        spliceCount,
+        ...newElems,
+    ];
+    const prev = spliceIdx === 0 ? null : array[spliceIdx - 1];
+    const next = spliceIdx + spliceCount >= array.length
+        ? null
+        : array[spliceIdx + spliceCount];
+    /*
+     * Before splicing in new elements, ensure they do not already appear in the
+     * current array.
+     */
+    for (let idx = 0; idx < newElems.length; ++idx) {
+        const node = newElems[idx];
+        const oldParent = node.parent;
+        if (oldParent) {
+            const oldSiblings = oldParent.children;
+            const prevIdx = oldSiblings.indexOf(node);
+            if (prevIdx !== -1) {
+                oldParent.children.splice(prevIdx, 1);
+                if (parent === oldParent && spliceIdx > prevIdx) {
+                    spliceArgs[0]--;
+                }
+            }
+        }
+        node.parent = parent;
+        if (node.prev) {
+            node.prev.next = (_a = node.next) !== null && _a !== void 0 ? _a : null;
+        }
+        if (node.next) {
+            node.next.prev = (_b = node.prev) !== null && _b !== void 0 ? _b : null;
+        }
+        node.prev = idx === 0 ? prev : newElems[idx - 1];
+        node.next = idx === newElems.length - 1 ? next : newElems[idx + 1];
+    }
+    if (prev) {
+        prev.next = newElems[0];
+    }
+    if (next) {
+        next.prev = newElems[newElems.length - 1];
+    }
+    return array.splice(...spliceArgs);
+}
+/**
+ * Insert every element in the set of matched elements to the end of the target.
+ *
+ * @category Manipulation
+ * @example
+ *
+ * ```js
+ * $('<li class="plum">Plum</li>').appendTo('#fruits');
+ * $.html();
+ * //=>  <ul id="fruits">
+ * //      <li class="apple">Apple</li>
+ * //      <li class="orange">Orange</li>
+ * //      <li class="pear">Pear</li>
+ * //      <li class="plum">Plum</li>
+ * //    </ul>
+ * ```
+ *
+ * @param target - Element to append elements to.
+ * @returns The instance itself.
+ * @see {@link https://api.jquery.com/appendTo/}
+ */
+function appendTo(target) {
+    const appendTarget = (0, utils_js_1.isCheerio)(target) ? target : this._make(target);
+    appendTarget.append(this);
+    return this;
+}
+/**
+ * Insert every element in the set of matched elements to the beginning of the
+ * target.
+ *
+ * @category Manipulation
+ * @example
+ *
+ * ```js
+ * $('<li class="plum">Plum</li>').prependTo('#fruits');
+ * $.html();
+ * //=>  <ul id="fruits">
+ * //      <li class="plum">Plum</li>
+ * //      <li class="apple">Apple</li>
+ * //      <li class="orange">Orange</li>
+ * //      <li class="pear">Pear</li>
+ * //    </ul>
+ * ```
+ *
+ * @param target - Element to prepend elements to.
+ * @returns The instance itself.
+ * @see {@link https://api.jquery.com/prependTo/}
+ */
+function prependTo(target) {
+    const prependTarget = (0, utils_js_1.isCheerio)(target) ? target : this._make(target);
+    prependTarget.prepend(this);
+    return this;
+}
+/**
+ * Inserts content as the _last_ child of each of the selected elements.
+ *
+ * @category Manipulation
+ * @example
+ *
+ * ```js
+ * $('ul').append('<li class="plum">Plum</li>');
+ * $.html();
+ * //=>  <ul id="fruits">
+ * //      <li class="apple">Apple</li>
+ * //      <li class="orange">Orange</li>
+ * //      <li class="pear">Pear</li>
+ * //      <li class="plum">Plum</li>
+ * //    </ul>
+ * ```
+ *
+ * @see {@link https://api.jquery.com/append/}
+ */
+exports.append = _insert((dom, children, parent) => {
+    uniqueSplice(children, children.length, 0, dom, parent);
+});
+/**
+ * Inserts content as the _first_ child of each of the selected elements.
+ *
+ * @category Manipulation
+ * @example
+ *
+ * ```js
+ * $('ul').prepend('<li class="plum">Plum</li>');
+ * $.html();
+ * //=>  <ul id="fruits">
+ * //      <li class="plum">Plum</li>
+ * //      <li class="apple">Apple</li>
+ * //      <li class="orange">Orange</li>
+ * //      <li class="pear">Pear</li>
+ * //    </ul>
+ * ```
+ *
+ * @see {@link https://api.jquery.com/prepend/}
+ */
+exports.prepend = _insert((dom, children, parent) => {
+    uniqueSplice(children, 0, 0, dom, parent);
+});
+function _wrap(insert) {
+    return function (wrapper) {
+        const lastIdx = this.length - 1;
+        const lastParent = this.parents().last();
+        for (let i = 0; i < this.length; i++) {
+            const el = this[i];
+            const wrap = typeof wrapper === 'function'
+                ? wrapper.call(el, i, el)
+                : typeof wrapper === 'string' && !(0, utils_js_1.isHtml)(wrapper)
+                    ? lastParent.find(wrapper).clone()
+                    : wrapper;
+            const [wrapperDom] = this._makeDomArray(wrap, i < lastIdx);
+            if (!wrapperDom || !(0, domhandler_1.hasChildren)(wrapperDom))
+                continue;
+            let elInsertLocation = wrapperDom;
+            /*
+             * Find the deepest child. Only consider the first tag child of each node
+             * (ignore text); stop if no children are found.
+             */
+            let j = 0;
+            while (j < elInsertLocation.children.length) {
+                const child = elInsertLocation.children[j];
+                if ((0, domhandler_1.isTag)(child)) {
+                    elInsertLocation = child;
+                    j = 0;
+                }
+                else {
+                    j++;
+                }
+            }
+            insert(el, elInsertLocation, [wrapperDom]);
+        }
+        return this;
+    };
+}
+/**
+ * The .wrap() function can take any string or object that could be passed to
+ * the $() factory function to specify a DOM structure. This structure may be
+ * nested several levels deep, but should contain only one inmost element. A
+ * copy of this structure will be wrapped around each of the elements in the set
+ * of matched elements. This method returns the original set of elements for
+ * chaining purposes.
+ *
+ * @category Manipulation
+ * @example
+ *
+ * ```js
+ * const redFruit = $('<div class="red-fruit"></div>');
+ * $('.apple').wrap(redFruit);
+ *
+ * //=> <ul id="fruits">
+ * //     <div class="red-fruit">
+ * //      <li class="apple">Apple</li>
+ * //     </div>
+ * //     <li class="orange">Orange</li>
+ * //     <li class="plum">Plum</li>
+ * //   </ul>
+ *
+ * const healthy = $('<div class="healthy"></div>');
+ * $('li').wrap(healthy);
+ *
+ * //=> <ul id="fruits">
+ * //     <div class="healthy">
+ * //       <li class="apple">Apple</li>
+ * //     </div>
+ * //     <div class="healthy">
+ * //       <li class="orange">Orange</li>
+ * //     </div>
+ * //     <div class="healthy">
+ * //        <li class="plum">Plum</li>
+ * //     </div>
+ * //   </ul>
+ * ```
+ *
+ * @param wrapper - The DOM structure to wrap around each element in the
+ *   selection.
+ * @see {@link https://api.jquery.com/wrap/}
+ */
+exports.wrap = _wrap((el, elInsertLocation, wrapperDom) => {
+    const { parent } = el;
+    if (!parent)
+        return;
+    const siblings = parent.children;
+    const index = siblings.indexOf(el);
+    (0, parse_js_1.update)([el], elInsertLocation);
+    /*
+     * The previous operation removed the current element from the `siblings`
+     * array, so the `dom` array can be inserted without removing any
+     * additional elements.
+     */
+    uniqueSplice(siblings, index, 0, wrapperDom, parent);
+});
+/**
+ * The .wrapInner() function can take any string or object that could be passed
+ * to the $() factory function to specify a DOM structure. This structure may be
+ * nested several levels deep, but should contain only one inmost element. The
+ * structure will be wrapped around the content of each of the elements in the
+ * set of matched elements.
+ *
+ * @category Manipulation
+ * @example
+ *
+ * ```js
+ * const redFruit = $('<div class="red-fruit"></div>');
+ * $('.apple').wrapInner(redFruit);
+ *
+ * //=> <ul id="fruits">
+ * //     <li class="apple">
+ * //       <div class="red-fruit">Apple</div>
+ * //     </li>
+ * //     <li class="orange">Orange</li>
+ * //     <li class="pear">Pear</li>
+ * //   </ul>
+ *
+ * const healthy = $('<div class="healthy"></div>');
+ * $('li').wrapInner(healthy);
+ *
+ * //=> <ul id="fruits">
+ * //     <li class="apple">
+ * //       <div class="healthy">Apple</div>
+ * //     </li>
+ * //     <li class="orange">
+ * //       <div class="healthy">Orange</div>
+ * //     </li>
+ * //     <li class="pear">
+ * //       <div class="healthy">Pear</div>
+ * //     </li>
+ * //   </ul>
+ * ```
+ *
+ * @param wrapper - The DOM structure to wrap around the content of each element
+ *   in the selection.
+ * @returns The instance itself, for chaining.
+ * @see {@link https://api.jquery.com/wrapInner/}
+ */
+exports.wrapInner = _wrap((el, elInsertLocation, wrapperDom) => {
+    if (!(0, domhandler_1.hasChildren)(el))
+        return;
+    (0, parse_js_1.update)(el.children, elInsertLocation);
+    (0, parse_js_1.update)(wrapperDom, el);
+});
+/**
+ * The .unwrap() function, removes the parents of the set of matched elements
+ * from the DOM, leaving the matched elements in their place.
+ *
+ * @category Manipulation
+ * @example <caption>without selector</caption>
+ *
+ * ```js
+ * const $ = cheerio.load(
+ *   '<div id=test>\n  <div><p>Hello</p></div>\n  <div><p>World</p></div>\n</div>',
+ * );
+ * $('#test p').unwrap();
+ *
+ * //=> <div id=test>
+ * //     <p>Hello</p>
+ * //     <p>World</p>
+ * //   </div>
+ * ```
+ *
+ * @example <caption>with selector</caption>
+ *
+ * ```js
+ * const $ = cheerio.load(
+ *   '<div id=test>\n  <p>Hello</p>\n  <b><p>World</p></b>\n</div>',
+ * );
+ * $('#test p').unwrap('b');
+ *
+ * //=> <div id=test>
+ * //     <p>Hello</p>
+ * //     <p>World</p>
+ * //   </div>
+ * ```
+ *
+ * @param selector - A selector to check the parent element against. If an
+ *   element's parent does not match the selector, the element won't be
+ *   unwrapped.
+ * @returns The instance itself, for chaining.
+ * @see {@link https://api.jquery.com/unwrap/}
+ */
+function unwrap(selector) {
+    this.parent(selector)
+        .not('body')
+        .each((_, el) => {
+        this._make(el).replaceWith(el.children);
+    });
+    return this;
+}
+/**
+ * The .wrapAll() function can take any string or object that could be passed to
+ * the $() function to specify a DOM structure. This structure may be nested
+ * several levels deep, but should contain only one inmost element. The
+ * structure will be wrapped around all of the elements in the set of matched
+ * elements, as a single group.
+ *
+ * @category Manipulation
+ * @example <caption>With markup passed to `wrapAll`</caption>
+ *
+ * ```js
+ * const $ = cheerio.load(
+ *   '<div class="container"><div class="inner">First</div><div class="inner">Second</div></div>',
+ * );
+ * $('.inner').wrapAll("<div class='new'></div>");
+ *
+ * //=> <div class="container">
+ * //     <div class='new'>
+ * //       <div class="inner">First</div>
+ * //       <div class="inner">Second</div>
+ * //     </div>
+ * //   </div>
+ * ```
+ *
+ * @example <caption>With an existing cheerio instance</caption>
+ *
+ * ```js
+ * const $ = cheerio.load(
+ *   '<span>Span 1</span><strong>Strong</strong><span>Span 2</span>',
+ * );
+ * const wrap = $('<div><p><em><b></b></em></p></div>');
+ * $('span').wrapAll(wrap);
+ *
+ * //=> <div>
+ * //     <p>
+ * //       <em>
+ * //         <b>
+ * //           <span>Span 1</span>
+ * //           <span>Span 2</span>
+ * //         </b>
+ * //       </em>
+ * //     </p>
+ * //   </div>
+ * //   <strong>Strong</strong>
+ * ```
+ *
+ * @param wrapper - The DOM structure to wrap around all matched elements in the
+ *   selection.
+ * @returns The instance itself.
+ * @see {@link https://api.jquery.com/wrapAll/}
+ */
+function wrapAll(wrapper) {
+    const el = this[0];
+    if (el) {
+        const wrap = this._make(typeof wrapper === 'function' ? wrapper.call(el, 0, el) : wrapper).insertBefore(el);
+        // If html is given as wrapper, wrap may contain text elements
+        let elInsertLocation;
+        for (let i = 0; i < wrap.length; i++) {
+            if (wrap[i].type === htmlparser2_1.ElementType.Tag) {
+                elInsertLocation = wrap[i];
+            }
+        }
+        let j = 0;
+        /*
+         * Find the deepest child. Only consider the first tag child of each node
+         * (ignore text); stop if no children are found.
+         */
+        while (elInsertLocation && j < elInsertLocation.children.length) {
+            const child = elInsertLocation.children[j];
+            if (child.type === htmlparser2_1.ElementType.Tag) {
+                elInsertLocation = child;
+                j = 0;
+            }
+            else {
+                j++;
+            }
+        }
+        if (elInsertLocation)
+            this._make(elInsertLocation).append(this);
+    }
+    return this;
+}
+/**
+ * Insert content next to each element in the set of matched elements.
+ *
+ * @category Manipulation
+ * @example
+ *
+ * ```js
+ * $('.apple').after('<li class="plum">Plum</li>');
+ * $.html();
+ * //=>  <ul id="fruits">
+ * //      <li class="apple">Apple</li>
+ * //      <li class="plum">Plum</li>
+ * //      <li class="orange">Orange</li>
+ * //      <li class="pear">Pear</li>
+ * //    </ul>
+ * ```
+ *
+ * @param elems - HTML string, DOM element, array of DOM elements or Cheerio to
+ *   insert after each element in the set of matched elements.
+ * @returns The instance itself.
+ * @see {@link https://api.jquery.com/after/}
+ */
+function after(...elems) {
+    const lastIdx = this.length - 1;
+    return (0, utils_js_1.domEach)(this, (el, i) => {
+        if (!(0, domhandler_1.hasChildren)(el) || !el.parent) {
+            return;
+        }
+        const siblings = el.parent.children;
+        const index = siblings.indexOf(el);
+        // If not found, move on
+        /* istanbul ignore next */
+        if (index === -1)
+            return;
+        const domSrc = typeof elems[0] === 'function'
+            ? elems[0].call(el, i, this._render(el.children))
+            : elems;
+        const dom = this._makeDomArray(domSrc, i < lastIdx);
+        // Add element after `this` element
+        uniqueSplice(siblings, index + 1, 0, dom, el.parent);
+    });
+}
+/**
+ * Insert every element in the set of matched elements after the target.
+ *
+ * @category Manipulation
+ * @example
+ *
+ * ```js
+ * $('<li class="plum">Plum</li>').insertAfter('.apple');
+ * $.html();
+ * //=>  <ul id="fruits">
+ * //      <li class="apple">Apple</li>
+ * //      <li class="plum">Plum</li>
+ * //      <li class="orange">Orange</li>
+ * //      <li class="pear">Pear</li>
+ * //    </ul>
+ * ```
+ *
+ * @param target - Element to insert elements after.
+ * @returns The set of newly inserted elements.
+ * @see {@link https://api.jquery.com/insertAfter/}
+ */
+function insertAfter(target) {
+    if (typeof target === 'string') {
+        target = this._make(target);
+    }
+    this.remove();
+    const clones = [];
+    for (const el of this._makeDomArray(target)) {
+        const clonedSelf = this.clone().toArray();
+        const { parent } = el;
+        if (!parent) {
+            continue;
+        }
+        const siblings = parent.children;
+        const index = siblings.indexOf(el);
+        // If not found, move on
+        /* istanbul ignore next */
+        if (index === -1)
+            continue;
+        // Add cloned `this` element(s) after target element
+        uniqueSplice(siblings, index + 1, 0, clonedSelf, parent);
+        clones.push(...clonedSelf);
+    }
+    return this._make(clones);
+}
+/**
+ * Insert content previous to each element in the set of matched elements.
+ *
+ * @category Manipulation
+ * @example
+ *
+ * ```js
+ * $('.apple').before('<li class="plum">Plum</li>');
+ * $.html();
+ * //=>  <ul id="fruits">
+ * //      <li class="plum">Plum</li>
+ * //      <li class="apple">Apple</li>
+ * //      <li class="orange">Orange</li>
+ * //      <li class="pear">Pear</li>
+ * //    </ul>
+ * ```
+ *
+ * @param elems - HTML string, DOM element, array of DOM elements or Cheerio to
+ *   insert before each element in the set of matched elements.
+ * @returns The instance itself.
+ * @see {@link https://api.jquery.com/before/}
+ */
+function before(...elems) {
+    const lastIdx = this.length - 1;
+    return (0, utils_js_1.domEach)(this, (el, i) => {
+        if (!(0, domhandler_1.hasChildren)(el) || !el.parent) {
+            return;
+        }
+        const siblings = el.parent.children;
+        const index = siblings.indexOf(el);
+        // If not found, move on
+        /* istanbul ignore next */
+        if (index === -1)
+            return;
+        const domSrc = typeof elems[0] === 'function'
+            ? elems[0].call(el, i, this._render(el.children))
+            : elems;
+        const dom = this._makeDomArray(domSrc, i < lastIdx);
+        // Add element before `el` element
+        uniqueSplice(siblings, index, 0, dom, el.parent);
+    });
+}
+/**
+ * Insert every element in the set of matched elements before the target.
+ *
+ * @category Manipulation
+ * @example
+ *
+ * ```js
+ * $('<li class="plum">Plum</li>').insertBefore('.apple');
+ * $.html();
+ * //=>  <ul id="fruits">
+ * //      <li class="plum">Plum</li>
+ * //      <li class="apple">Apple</li>
+ * //      <li class="orange">Orange</li>
+ * //      <li class="pear">Pear</li>
+ * //    </ul>
+ * ```
+ *
+ * @param target - Element to insert elements before.
+ * @returns The set of newly inserted elements.
+ * @see {@link https://api.jquery.com/insertBefore/}
+ */
+function insertBefore(target) {
+    const targetArr = this._make(target);
+    this.remove();
+    const clones = [];
+    (0, utils_js_1.domEach)(targetArr, (el) => {
+        const clonedSelf = this.clone().toArray();
+        const { parent } = el;
+        if (!parent) {
+            return;
+        }
+        const siblings = parent.children;
+        const index = siblings.indexOf(el);
+        // If not found, move on
+        /* istanbul ignore next */
+        if (index === -1)
+            return;
+        // Add cloned `this` element(s) after target element
+        uniqueSplice(siblings, index, 0, clonedSelf, parent);
+        clones.push(...clonedSelf);
+    });
+    return this._make(clones);
+}
+/**
+ * Removes the set of matched elements from the DOM and all their children.
+ * `selector` filters the set of matched elements to be removed.
+ *
+ * @category Manipulation
+ * @example
+ *
+ * ```js
+ * $('.pear').remove();
+ * $.html();
+ * //=>  <ul id="fruits">
+ * //      <li class="apple">Apple</li>
+ * //      <li class="orange">Orange</li>
+ * //    </ul>
+ * ```
+ *
+ * @param selector - Optional selector for elements to remove.
+ * @returns The instance itself.
+ * @see {@link https://api.jquery.com/remove/}
+ */
+function remove(selector) {
+    // Filter if we have selector
+    const elems = selector ? this.filter(selector) : this;
+    (0, utils_js_1.domEach)(elems, (el) => {
+        (0, domutils_1.removeElement)(el);
+        el.prev = el.next = el.parent = null;
+    });
+    return this;
+}
+/**
+ * Replaces matched elements with `content`.
+ *
+ * @category Manipulation
+ * @example
+ *
+ * ```js
+ * const plum = $('<li class="plum">Plum</li>');
+ * $('.pear').replaceWith(plum);
+ * $.html();
+ * //=> <ul id="fruits">
+ * //     <li class="apple">Apple</li>
+ * //     <li class="orange">Orange</li>
+ * //     <li class="plum">Plum</li>
+ * //   </ul>
+ * ```
+ *
+ * @param content - Replacement for matched elements.
+ * @returns The instance itself.
+ * @see {@link https://api.jquery.com/replaceWith/}
+ */
+function replaceWith(content) {
+    return (0, utils_js_1.domEach)(this, (el, i) => {
+        const { parent } = el;
+        if (!parent) {
+            return;
+        }
+        const siblings = parent.children;
+        const cont = typeof content === 'function' ? content.call(el, i, el) : content;
+        const dom = this._makeDomArray(cont);
+        /*
+         * In the case that `dom` contains nodes that already exist in other
+         * structures, ensure those nodes are properly removed.
+         */
+        (0, parse_js_1.update)(dom, null);
+        const index = siblings.indexOf(el);
+        // Completely remove old element
+        uniqueSplice(siblings, index, 1, dom, parent);
+        if (!dom.includes(el)) {
+            el.parent = el.prev = el.next = null;
+        }
+    });
+}
+/**
+ * Removes all children from each item in the selection. Text nodes and comment
+ * nodes are left as is.
+ *
+ * @category Manipulation
+ * @example
+ *
+ * ```js
+ * $('ul').empty();
+ * $.html();
+ * //=>  <ul id="fruits"></ul>
+ * ```
+ *
+ * @returns The instance itself.
+ * @see {@link https://api.jquery.com/empty/}
+ */
+function empty() {
+    return (0, utils_js_1.domEach)(this, (el) => {
+        if (!(0, domhandler_1.hasChildren)(el))
+            return;
+        for (const child of el.children) {
+            child.next = child.prev = child.parent = null;
+        }
+        el.children.length = 0;
+    });
+}
+function html(str) {
+    if (str === undefined) {
+        const el = this[0];
+        if (!el || !(0, domhandler_1.hasChildren)(el))
+            return null;
+        return this._render(el.children);
+    }
+    return (0, utils_js_1.domEach)(this, (el) => {
+        if (!(0, domhandler_1.hasChildren)(el))
+            return;
+        for (const child of el.children) {
+            child.next = child.prev = child.parent = null;
+        }
+        const content = (0, utils_js_1.isCheerio)(str)
+            ? str.toArray()
+            : this._parse(`${str}`, this.options, false, el).children;
+        (0, parse_js_1.update)(content, el);
+    });
+}
+/**
+ * Turns the collection to a string. Alias for `.html()`.
+ *
+ * @category Manipulation
+ * @returns The rendered document.
+ */
+function toString() {
+    return this._render(this);
+}
+function text(str) {
+    // If `str` is undefined, act as a "getter"
+    if (str === undefined) {
+        return (0, static_js_1.text)(this);
+    }
+    if (typeof str === 'function') {
+        // Function support
+        return (0, utils_js_1.domEach)(this, (el, i) => this._make(el).text(str.call(el, i, (0, static_js_1.text)([el]))));
+    }
+    // Append text node to each selected elements
+    return (0, utils_js_1.domEach)(this, (el) => {
+        if (!(0, domhandler_1.hasChildren)(el))
+            return;
+        for (const child of el.children) {
+            child.next = child.prev = child.parent = null;
+        }
+        const textNode = new domhandler_1.Text(`${str}`);
+        (0, parse_js_1.update)(textNode, el);
+    });
+}
+/**
+ * Clone the cheerio object.
+ *
+ * @category Manipulation
+ * @example
+ *
+ * ```js
+ * const moreFruit = $('#fruits').clone();
+ * ```
+ *
+ * @returns The cloned object.
+ * @see {@link https://api.jquery.com/clone/}
+ */
+function clone() {
+    const clone = Array.prototype.map.call(this.get(), (el) => (0, domhandler_1.cloneNode)(el, true));
+    // Add a root node around the cloned nodes
+    const root = new domhandler_1.Document(clone);
+    for (const node of clone) {
+        node.parent = root;
+    }
+    return this._make(clone);
+}
+//# sourceMappingURL=manipulation.js.map
+
+/***/ }),
+
+/***/ 1737:
+/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
+
+"use strict";
+
+/**
+ * Methods for traversing the DOM structure.
+ *
+ * @module cheerio/traversing
+ */
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.children = exports.siblings = exports.prevUntil = exports.prevAll = exports.prev = exports.nextUntil = exports.nextAll = exports.next = exports.parentsUntil = exports.parents = exports.parent = void 0;
+exports.find = find;
+exports._findBySelector = _findBySelector;
+exports.closest = closest;
+exports.contents = contents;
+exports.each = each;
+exports.map = map;
+exports.filter = filter;
+exports.filterArray = filterArray;
+exports.is = is;
+exports.not = not;
+exports.has = has;
+exports.first = first;
+exports.last = last;
+exports.eq = eq;
+exports.get = get;
+exports.toArray = toArray;
+exports.index = index;
+exports.slice = slice;
+exports.end = end;
+exports.add = add;
+exports.addBack = addBack;
+const domhandler_1 = __nccwpck_require__(4038);
+const select = __importStar(__nccwpck_require__(5409));
+const utils_js_1 = __nccwpck_require__(4130);
+const static_js_1 = __nccwpck_require__(9889);
+const domutils_1 = __nccwpck_require__(1754);
+const reContextSelector = /^\s*(?:[+~]|:scope\b)/;
+/**
+ * Get the descendants of each element in the current set of matched elements,
+ * filtered by a selector, jQuery object, or element.
+ *
+ * @category Traversing
+ * @example
+ *
+ * ```js
+ * $('#fruits').find('li').length;
+ * //=> 3
+ * $('#fruits').find($('.apple')).length;
+ * //=> 1
+ * ```
+ *
+ * @param selectorOrHaystack - Element to look for.
+ * @returns The found elements.
+ * @see {@link https://api.jquery.com/find/}
+ */
+function find(selectorOrHaystack) {
+    if (!selectorOrHaystack) {
+        return this._make([]);
+    }
+    if (typeof selectorOrHaystack !== 'string') {
+        const haystack = (0, utils_js_1.isCheerio)(selectorOrHaystack)
+            ? selectorOrHaystack.toArray()
+            : [selectorOrHaystack];
+        const context = this.toArray();
+        return this._make(haystack.filter((elem) => context.some((node) => (0, static_js_1.contains)(node, elem))));
+    }
+    return this._findBySelector(selectorOrHaystack, Number.POSITIVE_INFINITY);
+}
+/**
+ * Find elements by a specific selector.
+ *
+ * @private
+ * @category Traversing
+ * @param selector - Selector to filter by.
+ * @param limit - Maximum number of elements to match.
+ * @returns The found elements.
+ */
+function _findBySelector(selector, limit) {
+    var _a;
+    const context = this.toArray();
+    const elems = reContextSelector.test(selector)
+        ? context
+        : this.children().toArray();
+    const options = {
+        context,
+        root: (_a = this._root) === null || _a === void 0 ? void 0 : _a[0],
+        // Pass options that are recognized by `cheerio-select`
+        xmlMode: this.options.xmlMode,
+        lowerCaseTags: this.options.lowerCaseTags,
+        lowerCaseAttributeNames: this.options.lowerCaseAttributeNames,
+        pseudos: this.options.pseudos,
+        quirksMode: this.options.quirksMode,
+    };
+    return this._make(select.select(selector, elems, options, limit));
+}
+/**
+ * Creates a matcher, using a particular mapping function. Matchers provide a
+ * function that finds elements using a generating function, supporting
+ * filtering.
+ *
+ * @private
+ * @param matchMap - Mapping function.
+ * @returns - Function for wrapping generating functions.
+ */
+function _getMatcher(matchMap) {
+    return function (fn, ...postFns) {
+        return function (selector) {
+            var _a;
+            let matched = matchMap(fn, this);
+            if (selector) {
+                matched = filterArray(matched, selector, this.options.xmlMode, (_a = this._root) === null || _a === void 0 ? void 0 : _a[0]);
+            }
+            return this._make(
+            // Post processing is only necessary if there is more than one element.
+            this.length > 1 && matched.length > 1
+                ? postFns.reduce((elems, fn) => fn(elems), matched)
+                : matched);
+        };
+    };
+}
+/** Matcher that adds multiple elements for each entry in the input. */
+const _matcher = _getMatcher((fn, elems) => {
+    let ret = [];
+    for (let i = 0; i < elems.length; i++) {
+        const value = fn(elems[i]);
+        if (value.length > 0)
+            ret = ret.concat(value);
+    }
+    return ret;
+});
+/** Matcher that adds at most one element for each entry in the input. */
+const _singleMatcher = _getMatcher((fn, elems) => {
+    const ret = [];
+    for (let i = 0; i < elems.length; i++) {
+        const value = fn(elems[i]);
+        if (value !== null) {
+            ret.push(value);
+        }
+    }
+    return ret;
+});
+/**
+ * Matcher that supports traversing until a condition is met.
+ *
+ * @param nextElem - Function that returns the next element.
+ * @param postFns - Post processing functions.
+ * @returns A function usable for `*Until` methods.
+ */
+function _matchUntil(nextElem, ...postFns) {
+    // We use a variable here that is used from within the matcher.
+    let matches = null;
+    const innerMatcher = _getMatcher((nextElem, elems) => {
+        const matched = [];
+        (0, utils_js_1.domEach)(elems, (elem) => {
+            for (let next; (next = nextElem(elem)); elem = next) {
+                // FIXME: `matched` might contain duplicates here and the index is too large.
+                if (matches === null || matches === void 0 ? void 0 : matches(next, matched.length))
+                    break;
+                matched.push(next);
+            }
+        });
+        return matched;
+    })(nextElem, ...postFns);
+    return function (selector, filterSelector) {
+        // Override `matches` variable with the new target.
+        matches =
+            typeof selector === 'string'
+                ? (elem) => select.is(elem, selector, this.options)
+                : selector
+                    ? getFilterFn(selector)
+                    : null;
+        const ret = innerMatcher.call(this, filterSelector);
+        // Set `matches` to `null`, so we don't waste memory.
+        matches = null;
+        return ret;
+    };
+}
+function _removeDuplicates(elems) {
+    return elems.length > 1 ? Array.from(new Set(elems)) : elems;
+}
+/**
+ * Get the parent of each element in the current set of matched elements,
+ * optionally filtered by a selector.
+ *
+ * @category Traversing
+ * @example
+ *
+ * ```js
+ * $('.pear').parent().attr('id');
+ * //=> fruits
+ * ```
+ *
+ * @param selector - If specified filter for parent.
+ * @returns The parents.
+ * @see {@link https://api.jquery.com/parent/}
+ */
+exports.parent = _singleMatcher(({ parent }) => (parent && !(0, domhandler_1.isDocument)(parent) ? parent : null), _removeDuplicates);
+/**
+ * Get a set of parents filtered by `selector` of each element in the current
+ * set of match elements.
+ *
+ * @category Traversing
+ * @example
+ *
+ * ```js
+ * $('.orange').parents().length;
+ * //=> 2
+ * $('.orange').parents('#fruits').length;
+ * //=> 1
+ * ```
+ *
+ * @param selector - If specified filter for parents.
+ * @returns The parents.
+ * @see {@link https://api.jquery.com/parents/}
+ */
+exports.parents = _matcher((elem) => {
+    const matched = [];
+    while (elem.parent && !(0, domhandler_1.isDocument)(elem.parent)) {
+        matched.push(elem.parent);
+        elem = elem.parent;
+    }
+    return matched;
+}, domutils_1.uniqueSort, 
+// eslint-disable-next-line unicorn/no-array-reverse
+(elems) => elems.reverse());
+/**
+ * Get the ancestors of each element in the current set of matched elements, up
+ * to but not including the element matched by the selector, DOM node, or
+ * cheerio object.
+ *
+ * @category Traversing
+ * @example
+ *
+ * ```js
+ * $('.orange').parentsUntil('#food').length;
+ * //=> 1
+ * ```
+ *
+ * @param selector - Selector for element to stop at.
+ * @param filterSelector - Optional filter for parents.
+ * @returns The parents.
+ * @see {@link https://api.jquery.com/parentsUntil/}
+ */
+exports.parentsUntil = _matchUntil(({ parent }) => (parent && !(0, domhandler_1.isDocument)(parent) ? parent : null), domutils_1.uniqueSort, 
+// eslint-disable-next-line unicorn/no-array-reverse
+(elems) => elems.reverse());
+/**
+ * For each element in the set, get the first element that matches the selector
+ * by testing the element itself and traversing up through its ancestors in the
+ * DOM tree.
+ *
+ * @category Traversing
+ * @example
+ *
+ * ```js
+ * $('.orange').closest();
+ * //=> []
+ *
+ * $('.orange').closest('.apple');
+ * // => []
+ *
+ * $('.orange').closest('li');
+ * //=> [<li class="orange">Orange</li>]
+ *
+ * $('.orange').closest('#fruits');
+ * //=> [<ul id="fruits"> ... </ul>]
+ * ```
+ *
+ * @param selector - Selector for the element to find.
+ * @returns The closest nodes.
+ * @see {@link https://api.jquery.com/closest/}
+ */
+function closest(selector) {
+    var _a;
+    const set = [];
+    if (!selector) {
+        return this._make(set);
+    }
+    const selectOpts = {
+        xmlMode: this.options.xmlMode,
+        root: (_a = this._root) === null || _a === void 0 ? void 0 : _a[0],
+    };
+    const selectFn = typeof selector === 'string'
+        ? (elem) => select.is(elem, selector, selectOpts)
+        : getFilterFn(selector);
+    (0, utils_js_1.domEach)(this, (elem) => {
+        if (elem && !(0, domhandler_1.isDocument)(elem) && !(0, domhandler_1.isTag)(elem)) {
+            elem = elem.parent;
+        }
+        while (elem && (0, domhandler_1.isTag)(elem)) {
+            if (selectFn(elem, 0)) {
+                // Do not add duplicate elements to the set
+                if (!set.includes(elem)) {
+                    set.push(elem);
+                }
+                break;
+            }
+            elem = elem.parent;
+        }
+    });
+    return this._make(set);
+}
+/**
+ * Gets the next sibling of each selected element, optionally filtered by a
+ * selector.
+ *
+ * @category Traversing
+ * @example
+ *
+ * ```js
+ * $('.apple').next().hasClass('orange');
+ * //=> true
+ * ```
+ *
+ * @param selector - If specified filter for sibling.
+ * @returns The next nodes.
+ * @see {@link https://api.jquery.com/next/}
+ */
+exports.next = _singleMatcher((elem) => (0, domutils_1.nextElementSibling)(elem));
+/**
+ * Gets all the following siblings of the each selected element, optionally
+ * filtered by a selector.
+ *
+ * @category Traversing
+ * @example
+ *
+ * ```js
+ * $('.apple').nextAll();
+ * //=> [<li class="orange">Orange</li>, <li class="pear">Pear</li>]
+ * $('.apple').nextAll('.orange');
+ * //=> [<li class="orange">Orange</li>]
+ * ```
+ *
+ * @param selector - If specified filter for siblings.
+ * @returns The next nodes.
+ * @see {@link https://api.jquery.com/nextAll/}
+ */
+exports.nextAll = _matcher((elem) => {
+    const matched = [];
+    while (elem.next) {
+        elem = elem.next;
+        if ((0, domhandler_1.isTag)(elem))
+            matched.push(elem);
+    }
+    return matched;
+}, _removeDuplicates);
+/**
+ * Gets all the following siblings up to but not including the element matched
+ * by the selector, optionally filtered by another selector.
+ *
+ * @category Traversing
+ * @example
+ *
+ * ```js
+ * $('.apple').nextUntil('.pear');
+ * //=> [<li class="orange">Orange</li>]
+ * ```
+ *
+ * @param selector - Selector for element to stop at.
+ * @param filterSelector - If specified filter for siblings.
+ * @returns The next nodes.
+ * @see {@link https://api.jquery.com/nextUntil/}
+ */
+exports.nextUntil = _matchUntil((el) => (0, domutils_1.nextElementSibling)(el), _removeDuplicates);
+/**
+ * Gets the previous sibling of each selected element optionally filtered by a
+ * selector.
+ *
+ * @category Traversing
+ * @example
+ *
+ * ```js
+ * $('.orange').prev().hasClass('apple');
+ * //=> true
+ * ```
+ *
+ * @param selector - If specified filter for siblings.
+ * @returns The previous nodes.
+ * @see {@link https://api.jquery.com/prev/}
+ */
+exports.prev = _singleMatcher((elem) => (0, domutils_1.prevElementSibling)(elem));
+/**
+ * Gets all the preceding siblings of each selected element, optionally filtered
+ * by a selector.
+ *
+ * @category Traversing
+ * @example
+ *
+ * ```js
+ * $('.pear').prevAll();
+ * //=> [<li class="orange">Orange</li>, <li class="apple">Apple</li>]
+ *
+ * $('.pear').prevAll('.orange');
+ * //=> [<li class="orange">Orange</li>]
+ * ```
+ *
+ * @param selector - If specified filter for siblings.
+ * @returns The previous nodes.
+ * @see {@link https://api.jquery.com/prevAll/}
+ */
+exports.prevAll = _matcher((elem) => {
+    const matched = [];
+    while (elem.prev) {
+        elem = elem.prev;
+        if ((0, domhandler_1.isTag)(elem))
+            matched.push(elem);
+    }
+    return matched;
+}, _removeDuplicates);
+/**
+ * Gets all the preceding siblings up to but not including the element matched
+ * by the selector, optionally filtered by another selector.
+ *
+ * @category Traversing
+ * @example
+ *
+ * ```js
+ * $('.pear').prevUntil('.apple');
+ * //=> [<li class="orange">Orange</li>]
+ * ```
+ *
+ * @param selector - Selector for element to stop at.
+ * @param filterSelector - If specified filter for siblings.
+ * @returns The previous nodes.
+ * @see {@link https://api.jquery.com/prevUntil/}
+ */
+exports.prevUntil = _matchUntil((el) => (0, domutils_1.prevElementSibling)(el), _removeDuplicates);
+/**
+ * Get the siblings of each element (excluding the element) in the set of
+ * matched elements, optionally filtered by a selector.
+ *
+ * @category Traversing
+ * @example
+ *
+ * ```js
+ * $('.pear').siblings().length;
+ * //=> 2
+ *
+ * $('.pear').siblings('.orange').length;
+ * //=> 1
+ * ```
+ *
+ * @param selector - If specified filter for siblings.
+ * @returns The siblings.
+ * @see {@link https://api.jquery.com/siblings/}
+ */
+exports.siblings = _matcher((elem) => (0, domutils_1.getSiblings)(elem).filter((el) => (0, domhandler_1.isTag)(el) && el !== elem), domutils_1.uniqueSort);
+/**
+ * Gets the element children of each element in the set of matched elements.
+ *
+ * @category Traversing
+ * @example
+ *
+ * ```js
+ * $('#fruits').children().length;
+ * //=> 3
+ *
+ * $('#fruits').children('.pear').text();
+ * //=> Pear
+ * ```
+ *
+ * @param selector - If specified filter for children.
+ * @returns The children.
+ * @see {@link https://api.jquery.com/children/}
+ */
+exports.children = _matcher((elem) => (0, domutils_1.getChildren)(elem).filter(domhandler_1.isTag), _removeDuplicates);
+/**
+ * Gets the children of each element in the set of matched elements, including
+ * text and comment nodes.
+ *
+ * @category Traversing
+ * @example
+ *
+ * ```js
+ * $('#fruits').contents().length;
+ * //=> 3
+ * ```
+ *
+ * @returns The children.
+ * @see {@link https://api.jquery.com/contents/}
+ */
+function contents() {
+    const elems = this.toArray().reduce((newElems, elem) => (0, domhandler_1.hasChildren)(elem) ? newElems.concat(elem.children) : newElems, []);
+    return this._make(elems);
+}
+/**
+ * Iterates over a cheerio object, executing a function for each matched
+ * element. When the callback is fired, the function is fired in the context of
+ * the DOM element, so `this` refers to the current element, which is equivalent
+ * to the function parameter `element`. To break out of the `each` loop early,
+ * return with `false`.
+ *
+ * @category Traversing
+ * @example
+ *
+ * ```js
+ * const fruits = [];
+ *
+ * $('li').each(function (i, elem) {
+ *   fruits[i] = $(this).text();
+ * });
+ *
+ * fruits.join(', ');
+ * //=> Apple, Orange, Pear
+ * ```
+ *
+ * @param fn - Function to execute.
+ * @returns The instance itself, useful for chaining.
+ * @see {@link https://api.jquery.com/each/}
+ */
+function each(fn) {
+    let i = 0;
+    const len = this.length;
+    while (i < len && fn.call(this[i], i, this[i]) !== false)
+        ++i;
+    return this;
+}
+/**
+ * Pass each element in the current matched set through a function, producing a
+ * new Cheerio object containing the return values. The function can return an
+ * individual data item or an array of data items to be inserted into the
+ * resulting set. If an array is returned, the elements inside the array are
+ * inserted into the set. If the function returns null or undefined, no element
+ * will be inserted.
+ *
+ * @category Traversing
+ * @example
+ *
+ * ```js
+ * $('li')
+ *   .map(function (i, el) {
+ *     // this === el
+ *     return $(this).text();
+ *   })
+ *   .toArray()
+ *   .join(' ');
+ * //=> "apple orange pear"
+ * ```
+ *
+ * @param fn - Function to execute.
+ * @returns The mapped elements, wrapped in a Cheerio collection.
+ * @see {@link https://api.jquery.com/map/}
+ */
+function map(fn) {
+    let elems = [];
+    for (let i = 0; i < this.length; i++) {
+        const el = this[i];
+        const val = fn.call(el, i, el);
+        if (val != null) {
+            elems = elems.concat(val);
+        }
+    }
+    return this._make(elems);
+}
+/**
+ * Creates a function to test if a filter is matched.
+ *
+ * @param match - A filter.
+ * @returns A function that determines if a filter has been matched.
+ */
+function getFilterFn(match) {
+    if (typeof match === 'function') {
+        return (el, i) => match.call(el, i, el);
+    }
+    if ((0, utils_js_1.isCheerio)(match)) {
+        return (el) => Array.prototype.includes.call(match, el);
+    }
+    return function (el) {
+        return match === el;
+    };
+}
+function filter(match) {
+    var _a;
+    return this._make(filterArray(this.toArray(), match, this.options.xmlMode, (_a = this._root) === null || _a === void 0 ? void 0 : _a[0]));
+}
+function filterArray(nodes, match, xmlMode, root) {
+    return typeof match === 'string'
+        ? select.filter(match, nodes, { xmlMode, root })
+        : nodes.filter(getFilterFn(match));
+}
+/**
+ * Checks the current list of elements and returns `true` if _any_ of the
+ * elements match the selector. If using an element or Cheerio selection,
+ * returns `true` if _any_ of the elements match. If using a predicate function,
+ * the function is executed in the context of the selected element, so `this`
+ * refers to the current element.
+ *
+ * @category Traversing
+ * @param selector - Selector for the selection.
+ * @returns Whether or not the selector matches an element of the instance.
+ * @see {@link https://api.jquery.com/is/}
+ */
+function is(selector) {
+    const nodes = this.toArray();
+    return typeof selector === 'string'
+        ? select.some(nodes.filter(domhandler_1.isTag), selector, this.options)
+        : selector
+            ? nodes.some(getFilterFn(selector))
+            : false;
+}
+/**
+ * Remove elements from the set of matched elements. Given a Cheerio object that
+ * represents a set of DOM elements, the `.not()` method constructs a new
+ * Cheerio object from a subset of the matching elements. The supplied selector
+ * is tested against each element; the elements that don't match the selector
+ * will be included in the result.
+ *
+ * The `.not()` method can take a function as its argument in the same way that
+ * `.filter()` does. Elements for which the function returns `true` are excluded
+ * from the filtered set; all other elements are included.
+ *
+ * @category Traversing
+ * @example <caption>Selector</caption>
+ *
+ * ```js
+ * $('li').not('.apple').length;
+ * //=> 2
+ * ```
+ *
+ * @example <caption>Function</caption>
+ *
+ * ```js
+ * $('li').not(function (i, el) {
+ *   // this === el
+ *   return $(this).attr('class') === 'orange';
+ * }).length; //=> 2
+ * ```
+ *
+ * @param match - Value to look for, following the rules above.
+ * @returns The filtered collection.
+ * @see {@link https://api.jquery.com/not/}
+ */
+function not(match) {
+    let nodes = this.toArray();
+    if (typeof match === 'string') {
+        const matches = new Set(select.filter(match, nodes, this.options));
+        nodes = nodes.filter((el) => !matches.has(el));
+    }
+    else {
+        const filterFn = getFilterFn(match);
+        nodes = nodes.filter((el, i) => !filterFn(el, i));
+    }
+    return this._make(nodes);
+}
+/**
+ * Filters the set of matched elements to only those which have the given DOM
+ * element as a descendant or which have a descendant that matches the given
+ * selector. Equivalent to `.filter(':has(selector)')`.
+ *
+ * @category Traversing
+ * @example <caption>Selector</caption>
+ *
+ * ```js
+ * $('ul').has('.pear').attr('id');
+ * //=> fruits
+ * ```
+ *
+ * @example <caption>Element</caption>
+ *
+ * ```js
+ * $('ul').has($('.pear')[0]).attr('id');
+ * //=> fruits
+ * ```
+ *
+ * @param selectorOrHaystack - Element to look for.
+ * @returns The filtered collection.
+ * @see {@link https://api.jquery.com/has/}
+ */
+function has(selectorOrHaystack) {
+    return this.filter(typeof selectorOrHaystack === 'string'
+        ? // Using the `:has` selector here short-circuits searches.
+            `:has(${selectorOrHaystack})`
+        : (_, el) => this._make(el).find(selectorOrHaystack).length > 0);
+}
+/**
+ * Will select the first element of a cheerio object.
+ *
+ * @category Traversing
+ * @example
+ *
+ * ```js
+ * $('#fruits').children().first().text();
+ * //=> Apple
+ * ```
+ *
+ * @returns The first element.
+ * @see {@link https://api.jquery.com/first/}
+ */
+function first() {
+    return this.length > 1 ? this._make(this[0]) : this;
+}
+/**
+ * Will select the last element of a cheerio object.
+ *
+ * @category Traversing
+ * @example
+ *
+ * ```js
+ * $('#fruits').children().last().text();
+ * //=> Pear
+ * ```
+ *
+ * @returns The last element.
+ * @see {@link https://api.jquery.com/last/}
+ */
+function last() {
+    return this.length > 0 ? this._make(this[this.length - 1]) : this;
+}
+/**
+ * Reduce the set of matched elements to the one at the specified index. Use
+ * `.eq(-i)` to count backwards from the last selected element.
+ *
+ * @category Traversing
+ * @example
+ *
+ * ```js
+ * $('li').eq(0).text();
+ * //=> Apple
+ *
+ * $('li').eq(-1).text();
+ * //=> Pear
+ * ```
+ *
+ * @param i - Index of the element to select.
+ * @returns The element at the `i`th position.
+ * @see {@link https://api.jquery.com/eq/}
+ */
+function eq(i) {
+    var _a;
+    i = +i;
+    // Use the first identity optimization if possible
+    if (i === 0 && this.length <= 1)
+        return this;
+    if (i < 0)
+        i = this.length + i;
+    return this._make((_a = this[i]) !== null && _a !== void 0 ? _a : []);
+}
+function get(i) {
+    if (i == null) {
+        return this.toArray();
+    }
+    return this[i < 0 ? this.length + i : i];
+}
+/**
+ * Retrieve all the DOM elements contained in the jQuery set as an array.
  *
  * @example
  *
  * ```js
- * const parse5 = require('parse5');
+ * $('li').toArray();
+ * //=> [ {...}, {...}, {...} ]
+ * ```
  *
- * const document = parse5.parse('<!DOCTYPE html><html><head></head><body>Hi there!</body></html>');
- *
- * console.log(document.childNodes[1].tagName); //> 'html'
- *```
+ * @returns The contained items.
  */
-function parse(html, options) {
-    return index_js_1.Parser.parse(html, options);
+function toArray() {
+    return Array.prototype.slice.call(this);
 }
-exports.parse = parse;
-function parseFragment(fragmentContext, html, options) {
-    if (typeof fragmentContext === 'string') {
-        options = html;
-        html = fragmentContext;
-        fragmentContext = null;
+/**
+ * Search for a given element from among the matched elements.
+ *
+ * @category Traversing
+ * @example
+ *
+ * ```js
+ * $('.pear').index();
+ * //=> 2 $('.orange').index('li');
+ * //=> 1
+ * $('.apple').index($('#fruit, li'));
+ * //=> 1
+ * ```
+ *
+ * @param selectorOrNeedle - Element to look for.
+ * @returns The index of the element.
+ * @see {@link https://api.jquery.com/index/}
+ */
+function index(selectorOrNeedle) {
+    let $haystack;
+    let needle;
+    if (selectorOrNeedle == null) {
+        $haystack = this.parent().children();
+        needle = this[0];
     }
-    const parser = index_js_1.Parser.getFragmentParser(fragmentContext, options);
-    parser.tokenizer.write(html, true);
-    return parser.getFragment();
+    else if (typeof selectorOrNeedle === 'string') {
+        $haystack = this._make(selectorOrNeedle);
+        needle = this[0];
+    }
+    else {
+        // eslint-disable-next-line @typescript-eslint/no-this-alias, unicorn/no-this-assignment
+        $haystack = this;
+        needle = (0, utils_js_1.isCheerio)(selectorOrNeedle)
+            ? selectorOrNeedle[0]
+            : selectorOrNeedle;
+    }
+    return Array.prototype.indexOf.call($haystack, needle);
 }
-exports.parseFragment = parseFragment;
-//# sourceMappingURL=index.js.map
+/**
+ * Gets the elements matching the specified range (0-based position).
+ *
+ * @category Traversing
+ * @example
+ *
+ * ```js
+ * $('li').slice(1).eq(0).text();
+ * //=> 'Orange'
+ *
+ * $('li').slice(1, 2).length;
+ * //=> 1
+ * ```
+ *
+ * @param start - A position at which the elements begin to be selected. If
+ *   negative, it indicates an offset from the end of the set.
+ * @param end - A position at which the elements stop being selected. If
+ *   negative, it indicates an offset from the end of the set. If omitted, the
+ *   range continues until the end of the set.
+ * @returns The elements matching the specified range.
+ * @see {@link https://api.jquery.com/slice/}
+ */
+function slice(start, end) {
+    return this._make(Array.prototype.slice.call(this, start, end));
+}
+/**
+ * End the most recent filtering operation in the current chain and return the
+ * set of matched elements to its previous state.
+ *
+ * @category Traversing
+ * @example
+ *
+ * ```js
+ * $('li').eq(0).end().length;
+ * //=> 3
+ * ```
+ *
+ * @returns The previous state of the set of matched elements.
+ * @see {@link https://api.jquery.com/end/}
+ */
+function end() {
+    var _a;
+    return (_a = this.prevObject) !== null && _a !== void 0 ? _a : this._make([]);
+}
+/**
+ * Add elements to the set of matched elements.
+ *
+ * @category Traversing
+ * @example
+ *
+ * ```js
+ * $('.apple').add('.orange').length;
+ * //=> 2
+ * ```
+ *
+ * @param other - Elements to add.
+ * @param context - Optionally the context of the new selection.
+ * @returns The combined set.
+ * @see {@link https://api.jquery.com/add/}
+ */
+function add(other, context) {
+    const selection = this._make(other, context);
+    const contents = (0, domutils_1.uniqueSort)([...this.get(), ...selection.get()]);
+    return this._make(contents);
+}
+/**
+ * Add the previous set of elements on the stack to the current set, optionally
+ * filtered by a selector.
+ *
+ * @category Traversing
+ * @example
+ *
+ * ```js
+ * $('li').eq(0).addBack('.orange').length;
+ * //=> 2
+ * ```
+ *
+ * @param selector - Selector for the elements to add.
+ * @returns The combined set.
+ * @see {@link https://api.jquery.com/addBack/}
+ */
+function addBack(selector) {
+    return this.prevObject
+        ? this.add(selector ? this.prevObject.filter(selector) : this.prevObject)
+        : this;
+}
+//# sourceMappingURL=traversing.js.map
 
 /***/ }),
 
-/***/ 7552:
+/***/ 8889:
+/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
+
+"use strict";
+
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.Cheerio = void 0;
+const Attributes = __importStar(__nccwpck_require__(8115));
+const Traversing = __importStar(__nccwpck_require__(1737));
+const Manipulation = __importStar(__nccwpck_require__(3683));
+const Css = __importStar(__nccwpck_require__(9172));
+const Forms = __importStar(__nccwpck_require__(3539));
+const Extract = __importStar(__nccwpck_require__(2907));
+/**
+ * The cheerio class is the central class of the library. It wraps a set of
+ * elements and provides an API for traversing, modifying, and interacting with
+ * the set.
+ *
+ * Loading a document will return the Cheerio class bound to the root element of
+ * the document. The class will be instantiated when querying the document (when
+ * calling `$('selector')`).
+ *
+ * @example This is the HTML markup we will be using in all of the API examples:
+ *
+ * ```html
+ * <ul id="fruits">
+ *   <li class="apple">Apple</li>
+ *   <li class="orange">Orange</li>
+ *   <li class="pear">Pear</li>
+ * </ul>
+ * ```
+ */
+class Cheerio {
+    /**
+     * Instance of cheerio. Methods are specified in the modules. Usage of this
+     * constructor is not recommended. Please use `$.load` instead.
+     *
+     * @private
+     * @param elements - The new selection.
+     * @param root - Sets the root node.
+     * @param options - Options for the instance.
+     */
+    constructor(elements, root, options) {
+        this.length = 0;
+        this.options = options;
+        this._root = root;
+        if (elements) {
+            for (let idx = 0; idx < elements.length; idx++) {
+                this[idx] = elements[idx];
+            }
+            this.length = elements.length;
+        }
+    }
+}
+exports.Cheerio = Cheerio;
+/** Set a signature of the object. */
+Cheerio.prototype.cheerio = '[cheerio object]';
+/*
+ * Make cheerio an array-like object
+ */
+Cheerio.prototype.splice = Array.prototype.splice;
+// Support for (const element of $(...)) iteration:
+Cheerio.prototype[Symbol.iterator] = Array.prototype[Symbol.iterator];
+// Plug in the API
+Object.assign(Cheerio.prototype, Attributes, Traversing, Manipulation, Css, Forms, Extract);
+//# sourceMappingURL=cheerio.js.map
+
+/***/ }),
+
+/***/ 8436:
+/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
+
+"use strict";
+
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.getLoad = getLoad;
+const options_js_1 = __nccwpck_require__(5234);
+const staticMethods = __importStar(__nccwpck_require__(9889));
+const cheerio_js_1 = __nccwpck_require__(8889);
+const utils_js_1 = __nccwpck_require__(4130);
+const htmlparser2_1 = __nccwpck_require__(42);
+function getLoad(parse, render) {
+    /**
+     * Create a querying function, bound to a document created from the provided
+     * markup.
+     *
+     * Note that similar to web browser contexts, this operation may introduce
+     * `<html>`, `<head>`, and `<body>` elements; set `isDocument` to `false` to
+     * switch to fragment mode and disable this.
+     *
+     * @param content - Markup to be loaded.
+     * @param options - Options for the created instance.
+     * @param isDocument - Allows parser to be switched to fragment mode.
+     * @returns The loaded document.
+     * @see {@link https://cheerio.js.org/docs/basics/loading#load} for additional usage information.
+     */
+    return function load(content, options, isDocument = true) {
+        if (content == null) {
+            throw new Error('cheerio.load() expects a string');
+        }
+        const internalOpts = (0, options_js_1.flattenOptions)(options);
+        const initialRoot = parse(content, internalOpts, isDocument, null);
+        /**
+         * Create an extended class here, so that extensions only live on one
+         * instance.
+         */
+        class LoadedCheerio extends cheerio_js_1.Cheerio {
+            _make(selector, context) {
+                const cheerio = initialize(selector, context);
+                cheerio.prevObject = this;
+                return cheerio;
+            }
+            _parse(content, options, isDocument, context) {
+                return parse(content, options, isDocument, context);
+            }
+            _render(dom) {
+                return render(dom, this.options);
+            }
+        }
+        function initialize(selector, context, root = initialRoot, opts) {
+            // $($)
+            if (selector && (0, utils_js_1.isCheerio)(selector))
+                return selector;
+            const options = (0, options_js_1.flattenOptions)(opts, internalOpts);
+            const r = typeof root === 'string'
+                ? [parse(root, options, false, null)]
+                : 'length' in root
+                    ? root
+                    : [root];
+            const rootInstance = (0, utils_js_1.isCheerio)(r)
+                ? r
+                : new LoadedCheerio(r, null, options);
+            // Add a cyclic reference, so that calling methods on `_root` never fails.
+            rootInstance._root = rootInstance;
+            // $(), $(null), $(undefined), $(false)
+            if (!selector) {
+                return new LoadedCheerio(undefined, rootInstance, options);
+            }
+            const elements = typeof selector === 'string' && (0, utils_js_1.isHtml)(selector)
+                ? // $(<html>)
+                    parse(selector, options, false, null).children
+                : isNode(selector)
+                    ? // $(dom)
+                        [selector]
+                    : Array.isArray(selector)
+                        ? // $([dom])
+                            selector
+                        : undefined;
+            const instance = new LoadedCheerio(elements, rootInstance, options);
+            if (elements) {
+                return instance;
+            }
+            if (typeof selector !== 'string') {
+                throw new TypeError('Unexpected type of selector');
+            }
+            // We know that our selector is a string now.
+            let search = selector;
+            const searchContext = context
+                ? // If we don't have a context, maybe we have a root, from loading
+                    typeof context === 'string'
+                        ? (0, utils_js_1.isHtml)(context)
+                            ? // $('li', '<ul>...</ul>')
+                                new LoadedCheerio([parse(context, options, false, null)], rootInstance, options)
+                            : // $('li', 'ul')
+                                ((search = `${context} ${search}`), rootInstance)
+                        : (0, utils_js_1.isCheerio)(context)
+                            ? // $('li', $)
+                                context
+                            : // $('li', node), $('li', [nodes])
+                                new LoadedCheerio(Array.isArray(context) ? context : [context], rootInstance, options)
+                : rootInstance;
+            // If we still don't have a context, return
+            if (!searchContext)
+                return instance;
+            /*
+             * #id, .class, tag
+             */
+            return searchContext.find(search);
+        }
+        // Add in static methods & properties
+        Object.assign(initialize, staticMethods, {
+            load,
+            // `_root` and `_options` are used in static methods.
+            _root: initialRoot,
+            _options: internalOpts,
+            // Add `fn` for plugins
+            fn: LoadedCheerio.prototype,
+            // Add the prototype here to maintain `instanceof` behavior.
+            prototype: LoadedCheerio.prototype,
+        });
+        return initialize;
+    };
+}
+function isNode(obj) {
+    return (
+    // @ts-expect-error: TS doesn't know about the `name` property.
+    !!obj.name ||
+        // @ts-expect-error: TS doesn't know about the `type` property.
+        obj.type === htmlparser2_1.ElementType.Root ||
+        // @ts-expect-error: TS doesn't know about the `type` property.
+        obj.type === htmlparser2_1.ElementType.Text ||
+        // @ts-expect-error: TS doesn't know about the `type` property.
+        obj.type === htmlparser2_1.ElementType.Comment);
+}
+//# sourceMappingURL=load.js.map
+
+/***/ }),
+
+/***/ 5234:
 /***/ ((__unused_webpack_module, exports) => {
 
 "use strict";
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.FormattingElementList = exports.EntryType = void 0;
-//Const
-const NOAH_ARK_CAPACITY = 3;
-var EntryType;
-(function (EntryType) {
-    EntryType[EntryType["Marker"] = 0] = "Marker";
-    EntryType[EntryType["Element"] = 1] = "Element";
-})(EntryType = exports.EntryType || (exports.EntryType = {}));
-const MARKER = { type: EntryType.Marker };
-//List of formatting elements
-class FormattingElementList {
-    constructor(treeAdapter) {
-        this.treeAdapter = treeAdapter;
-        this.entries = [];
-        this.bookmark = null;
+exports.flattenOptions = flattenOptions;
+const defaultOpts = {
+    _useHtmlParser2: false,
+};
+/**
+ * Flatten the options for Cheerio.
+ *
+ * This will set `_useHtmlParser2` to true if `xml` is set to true.
+ *
+ * @param options - The options to flatten.
+ * @param baseOptions - The base options to use.
+ * @returns The flattened options.
+ */
+function flattenOptions(options, baseOptions) {
+    if (!options) {
+        return baseOptions !== null && baseOptions !== void 0 ? baseOptions : defaultOpts;
     }
-    //Noah Ark's condition
-    //OPTIMIZATION: at first we try to find possible candidates for exclusion using
-    //lightweight heuristics without thorough attributes check.
-    _getNoahArkConditionCandidates(newElement, neAttrs) {
-        const candidates = [];
-        const neAttrsLength = neAttrs.length;
-        const neTagName = this.treeAdapter.getTagName(newElement);
-        const neNamespaceURI = this.treeAdapter.getNamespaceURI(newElement);
-        for (let i = 0; i < this.entries.length; i++) {
-            const entry = this.entries[i];
-            if (entry.type === EntryType.Marker) {
-                break;
-            }
-            const { element } = entry;
-            if (this.treeAdapter.getTagName(element) === neTagName &&
-                this.treeAdapter.getNamespaceURI(element) === neNamespaceURI) {
-                const elementAttrs = this.treeAdapter.getAttrList(element);
-                if (elementAttrs.length === neAttrsLength) {
-                    candidates.push({ idx: i, attrs: elementAttrs });
-                }
-            }
-        }
-        return candidates;
-    }
-    _ensureNoahArkCondition(newElement) {
-        if (this.entries.length < NOAH_ARK_CAPACITY)
-            return;
-        const neAttrs = this.treeAdapter.getAttrList(newElement);
-        const candidates = this._getNoahArkConditionCandidates(newElement, neAttrs);
-        if (candidates.length < NOAH_ARK_CAPACITY)
-            return;
-        //NOTE: build attrs map for the new element, so we can perform fast lookups
-        const neAttrsMap = new Map(neAttrs.map((neAttr) => [neAttr.name, neAttr.value]));
-        let validCandidates = 0;
-        //NOTE: remove bottommost candidates, until Noah's Ark condition will not be met
-        for (let i = 0; i < candidates.length; i++) {
-            const candidate = candidates[i];
-            // We know that `candidate.attrs.length === neAttrs.length`
-            if (candidate.attrs.every((cAttr) => neAttrsMap.get(cAttr.name) === cAttr.value)) {
-                validCandidates += 1;
-                if (validCandidates >= NOAH_ARK_CAPACITY) {
-                    this.entries.splice(candidate.idx, 1);
-                }
-            }
+    const opts = {
+        _useHtmlParser2: !!options.xmlMode,
+        ...baseOptions,
+        ...options,
+    };
+    if (options.xml) {
+        opts._useHtmlParser2 = true;
+        opts.xmlMode = true;
+        if (options.xml !== true) {
+            Object.assign(opts, options.xml);
         }
     }
-    //Mutations
-    insertMarker() {
-        this.entries.unshift(MARKER);
+    else if (options.xmlMode) {
+        opts._useHtmlParser2 = true;
     }
-    pushElement(element, token) {
-        this._ensureNoahArkCondition(element);
-        this.entries.unshift({
-            type: EntryType.Element,
-            element,
-            token,
-        });
-    }
-    insertElementAfterBookmark(element, token) {
-        const bookmarkIdx = this.entries.indexOf(this.bookmark);
-        this.entries.splice(bookmarkIdx, 0, {
-            type: EntryType.Element,
-            element,
-            token,
-        });
-    }
-    removeEntry(entry) {
-        const entryIndex = this.entries.indexOf(entry);
-        if (entryIndex >= 0) {
-            this.entries.splice(entryIndex, 1);
-        }
-    }
-    /**
-     * Clears the list of formatting elements up to the last marker.
-     *
-     * @see https://html.spec.whatwg.org/multipage/parsing.html#clear-the-list-of-active-formatting-elements-up-to-the-last-marker
-     */
-    clearToLastMarker() {
-        const markerIdx = this.entries.indexOf(MARKER);
-        if (markerIdx >= 0) {
-            this.entries.splice(0, markerIdx + 1);
-        }
-        else {
-            this.entries.length = 0;
-        }
-    }
-    //Search
-    getElementEntryInScopeWithTagName(tagName) {
-        const entry = this.entries.find((entry) => entry.type === EntryType.Marker || this.treeAdapter.getTagName(entry.element) === tagName);
-        return entry && entry.type === EntryType.Element ? entry : null;
-    }
-    getElementEntry(element) {
-        return this.entries.find((entry) => entry.type === EntryType.Element && entry.element === element);
-    }
+    return opts;
 }
-exports.FormattingElementList = FormattingElementList;
-//# sourceMappingURL=formatting-element-list.js.map
+//# sourceMappingURL=options.js.map
 
 /***/ }),
 
-/***/ 6261:
+/***/ 4261:
 /***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
 
 "use strict";
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.Parser = void 0;
-const index_js_1 = __nccwpck_require__(1263);
-const open_element_stack_js_1 = __nccwpck_require__(2012);
-const formatting_element_list_js_1 = __nccwpck_require__(7552);
-const default_js_1 = __nccwpck_require__(153);
-const doctype = __nccwpck_require__(7766);
-const foreignContent = __nccwpck_require__(9083);
-const error_codes_js_1 = __nccwpck_require__(4215);
-const unicode = __nccwpck_require__(6585);
-const html_js_1 = __nccwpck_require__(4625);
-const token_js_1 = __nccwpck_require__(2517);
-//Misc constants
-const HIDDEN_INPUT_TYPE = 'hidden';
-//Adoption agency loops iteration count
-const AA_OUTER_LOOP_ITER = 8;
-const AA_INNER_LOOP_ITER = 3;
-//Insertion modes
-var InsertionMode;
-(function (InsertionMode) {
-    InsertionMode[InsertionMode["INITIAL"] = 0] = "INITIAL";
-    InsertionMode[InsertionMode["BEFORE_HTML"] = 1] = "BEFORE_HTML";
-    InsertionMode[InsertionMode["BEFORE_HEAD"] = 2] = "BEFORE_HEAD";
-    InsertionMode[InsertionMode["IN_HEAD"] = 3] = "IN_HEAD";
-    InsertionMode[InsertionMode["IN_HEAD_NO_SCRIPT"] = 4] = "IN_HEAD_NO_SCRIPT";
-    InsertionMode[InsertionMode["AFTER_HEAD"] = 5] = "AFTER_HEAD";
-    InsertionMode[InsertionMode["IN_BODY"] = 6] = "IN_BODY";
-    InsertionMode[InsertionMode["TEXT"] = 7] = "TEXT";
-    InsertionMode[InsertionMode["IN_TABLE"] = 8] = "IN_TABLE";
-    InsertionMode[InsertionMode["IN_TABLE_TEXT"] = 9] = "IN_TABLE_TEXT";
-    InsertionMode[InsertionMode["IN_CAPTION"] = 10] = "IN_CAPTION";
-    InsertionMode[InsertionMode["IN_COLUMN_GROUP"] = 11] = "IN_COLUMN_GROUP";
-    InsertionMode[InsertionMode["IN_TABLE_BODY"] = 12] = "IN_TABLE_BODY";
-    InsertionMode[InsertionMode["IN_ROW"] = 13] = "IN_ROW";
-    InsertionMode[InsertionMode["IN_CELL"] = 14] = "IN_CELL";
-    InsertionMode[InsertionMode["IN_SELECT"] = 15] = "IN_SELECT";
-    InsertionMode[InsertionMode["IN_SELECT_IN_TABLE"] = 16] = "IN_SELECT_IN_TABLE";
-    InsertionMode[InsertionMode["IN_TEMPLATE"] = 17] = "IN_TEMPLATE";
-    InsertionMode[InsertionMode["AFTER_BODY"] = 18] = "AFTER_BODY";
-    InsertionMode[InsertionMode["IN_FRAMESET"] = 19] = "IN_FRAMESET";
-    InsertionMode[InsertionMode["AFTER_FRAMESET"] = 20] = "AFTER_FRAMESET";
-    InsertionMode[InsertionMode["AFTER_AFTER_BODY"] = 21] = "AFTER_AFTER_BODY";
-    InsertionMode[InsertionMode["AFTER_AFTER_FRAMESET"] = 22] = "AFTER_AFTER_FRAMESET";
-})(InsertionMode || (InsertionMode = {}));
-const BASE_LOC = {
-    startLine: -1,
-    startCol: -1,
-    startOffset: -1,
-    endLine: -1,
-    endCol: -1,
-    endOffset: -1,
-};
-const TABLE_STRUCTURE_TAGS = new Set([html_js_1.TAG_ID.TABLE, html_js_1.TAG_ID.TBODY, html_js_1.TAG_ID.TFOOT, html_js_1.TAG_ID.THEAD, html_js_1.TAG_ID.TR]);
-const defaultParserOptions = {
-    scriptingEnabled: true,
-    sourceCodeLocationInfo: false,
-    treeAdapter: default_js_1.defaultTreeAdapter,
-    onParseError: null,
-};
-//Parser
-class Parser {
-    constructor(options, document, fragmentContext = null, scriptHandler = null) {
-        this.fragmentContext = fragmentContext;
-        this.scriptHandler = scriptHandler;
-        this.currentToken = null;
-        this.stopped = false;
-        this.insertionMode = InsertionMode.INITIAL;
-        this.originalInsertionMode = InsertionMode.INITIAL;
-        this.headElement = null;
-        this.formElement = null;
-        /** Indicates that the current node is not an element in the HTML namespace */
-        this.currentNotInHTML = false;
-        /**
-         * The template insertion mode stack is maintained from the left.
-         * Ie. the topmost element will always have index 0.
-         */
-        this.tmplInsertionModeStack = [];
-        this.pendingCharacterTokens = [];
-        this.hasNonWhitespacePendingCharacterToken = false;
-        this.framesetOk = true;
-        this.skipNextNewLine = false;
-        this.fosterParentingEnabled = false;
-        this.options = Object.assign(Object.assign({}, defaultParserOptions), options);
-        this.treeAdapter = this.options.treeAdapter;
-        this.onParseError = this.options.onParseError;
-        // Always enable location info if we report parse errors.
-        if (this.onParseError) {
-            this.options.sourceCodeLocationInfo = true;
+exports.getParse = getParse;
+exports.update = update;
+const domutils_1 = __nccwpck_require__(1754);
+const domhandler_1 = __nccwpck_require__(4038);
+/**
+ * Get the parse function with options.
+ *
+ * @param parser - The parser function.
+ * @returns The parse function with options.
+ */
+function getParse(parser) {
+    /**
+     * Parse a HTML string or a node.
+     *
+     * @param content - The HTML string or node.
+     * @param options - The parser options.
+     * @param isDocument - If `content` is a document.
+     * @param context - The context node in the DOM tree.
+     * @returns The parsed document node.
+     */
+    return function parse(content, options, isDocument, context) {
+        if (typeof Buffer !== 'undefined' && Buffer.isBuffer(content)) {
+            content = content.toString();
         }
-        this.document = document !== null && document !== void 0 ? document : this.treeAdapter.createDocument();
-        this.tokenizer = new index_js_1.Tokenizer(this.options, this);
-        this.activeFormattingElements = new formatting_element_list_js_1.FormattingElementList(this.treeAdapter);
-        this.fragmentContextID = fragmentContext ? (0, html_js_1.getTagID)(this.treeAdapter.getTagName(fragmentContext)) : html_js_1.TAG_ID.UNKNOWN;
-        this._setContextModes(fragmentContext !== null && fragmentContext !== void 0 ? fragmentContext : this.document, this.fragmentContextID);
-        this.openElements = new open_element_stack_js_1.OpenElementStack(this.document, this.treeAdapter, this);
-    }
-    // API
-    static parse(html, options) {
-        const parser = new this(options);
-        parser.tokenizer.write(html, true);
-        return parser.document;
-    }
-    static getFragmentParser(fragmentContext, options) {
-        const opts = Object.assign(Object.assign({}, defaultParserOptions), options);
-        //NOTE: use a <template> element as the fragment context if no context element was provided,
-        //so we will parse in a "forgiving" manner
-        fragmentContext !== null && fragmentContext !== void 0 ? fragmentContext : (fragmentContext = opts.treeAdapter.createElement(html_js_1.TAG_NAMES.TEMPLATE, html_js_1.NS.HTML, []));
-        //NOTE: create a fake element which will be used as the `document` for fragment parsing.
-        //This is important for jsdom, where a new `document` cannot be created. This led to
-        //fragment parsing messing with the main `document`.
-        const documentMock = opts.treeAdapter.createElement('documentmock', html_js_1.NS.HTML, []);
-        const parser = new this(opts, documentMock, fragmentContext);
-        if (parser.fragmentContextID === html_js_1.TAG_ID.TEMPLATE) {
-            parser.tmplInsertionModeStack.unshift(InsertionMode.IN_TEMPLATE);
+        if (typeof content === 'string') {
+            return parser(content, options, isDocument, context);
         }
-        parser._initTokenizerForFragmentParsing();
-        parser._insertFakeRootElement();
-        parser._resetInsertionMode();
-        parser._findFormInFragmentContext();
-        return parser;
+        const doc = content;
+        if (!Array.isArray(doc) && (0, domhandler_1.isDocument)(doc)) {
+            // If `doc` is already a root, just return it
+            return doc;
+        }
+        // Add content to new root element
+        const root = new domhandler_1.Document([]);
+        // Update the DOM using the root
+        update(doc, root);
+        return root;
+    };
+}
+/**
+ * Update the dom structure, for one changed layer.
+ *
+ * @param newChilds - The new children.
+ * @param parent - The new parent.
+ * @returns The parent node.
+ */
+function update(newChilds, parent) {
+    // Normalize
+    const arr = Array.isArray(newChilds) ? newChilds : [newChilds];
+    // Update parent
+    if (parent) {
+        parent.children = arr;
     }
-    getFragment() {
-        const rootElement = this.treeAdapter.getFirstChild(this.document);
-        const fragment = this.treeAdapter.createDocumentFragment();
-        this._adoptNodes(rootElement, fragment);
-        return fragment;
+    else {
+        parent = null;
     }
-    //Errors
-    _err(token, code, beforeToken) {
-        var _a;
-        if (!this.onParseError)
-            return;
-        const loc = (_a = token.location) !== null && _a !== void 0 ? _a : BASE_LOC;
-        const err = {
-            code,
-            startLine: loc.startLine,
-            startCol: loc.startCol,
-            startOffset: loc.startOffset,
-            endLine: beforeToken ? loc.startLine : loc.endLine,
-            endCol: beforeToken ? loc.startCol : loc.endCol,
-            endOffset: beforeToken ? loc.startOffset : loc.endOffset,
+    // Update neighbors
+    for (let i = 0; i < arr.length; i++) {
+        const node = arr[i];
+        // Cleanly remove existing nodes from their previous structures.
+        if (node.parent && node.parent.children !== arr) {
+            (0, domutils_1.removeElement)(node);
+        }
+        if (parent) {
+            node.prev = arr[i - 1] || null;
+            node.next = arr[i + 1] || null;
+        }
+        else {
+            node.prev = node.next = null;
+        }
+        node.parent = parent;
+    }
+    return parent;
+}
+//# sourceMappingURL=parse.js.map
+
+/***/ }),
+
+/***/ 8899:
+/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
+
+"use strict";
+
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.load = exports.merge = exports.contains = void 0;
+/**
+ * @file Alternative entry point for Cheerio that always uses htmlparser2. This
+ *   way, parse5 won't be loaded, saving some memory.
+ */
+const load_js_1 = __nccwpck_require__(8436);
+const parse_js_1 = __nccwpck_require__(4261);
+const dom_serializer_1 = __importDefault(__nccwpck_require__(8621));
+const htmlparser2_1 = __nccwpck_require__(42);
+var static_js_1 = __nccwpck_require__(9889);
+Object.defineProperty(exports, "contains", ({ enumerable: true, get: function () { return static_js_1.contains; } }));
+Object.defineProperty(exports, "merge", ({ enumerable: true, get: function () { return static_js_1.merge; } }));
+/**
+ * Create a querying function, bound to a document created from the provided
+ * markup.
+ *
+ * @param content - Markup to be loaded.
+ * @param options - Options for the created instance.
+ * @param isDocument - Always `false` here, as we are always using
+ *   `htmlparser2`.
+ * @returns The loaded document.
+ * @see {@link https://cheerio.js.org#loading} for additional usage information.
+ */
+exports.load = (0, load_js_1.getLoad)((0, parse_js_1.getParse)(htmlparser2_1.parseDocument), dom_serializer_1.default);
+//# sourceMappingURL=slim.js.map
+
+/***/ }),
+
+/***/ 9889:
+/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.html = html;
+exports.xml = xml;
+exports.text = text;
+exports.parseHTML = parseHTML;
+exports.root = root;
+exports.contains = contains;
+exports.extract = extract;
+exports.merge = merge;
+const domutils_1 = __nccwpck_require__(1754);
+const options_js_1 = __nccwpck_require__(5234);
+/**
+ * Helper function to render a DOM.
+ *
+ * @param that - Cheerio instance to render.
+ * @param dom - The DOM to render. Defaults to `that`'s root.
+ * @param options - Options for rendering.
+ * @returns The rendered document.
+ */
+function render(that, dom, options) {
+    if (!that)
+        return '';
+    return that(dom !== null && dom !== void 0 ? dom : that._root.children, null, undefined, options).toString();
+}
+/**
+ * Checks if a passed object is an options object.
+ *
+ * @param dom - Object to check if it is an options object.
+ * @param options - Options object.
+ * @returns Whether the object is an options object.
+ */
+function isOptions(dom, options) {
+    return (!options &&
+        typeof dom === 'object' &&
+        dom != null &&
+        !('length' in dom) &&
+        !('type' in dom));
+}
+function html(dom, options) {
+    /*
+     * Be flexible about parameters, sometimes we call html(),
+     * with options as only parameter
+     * check dom argument for dom element specific properties
+     * assume there is no 'length' or 'type' properties in the options object
+     */
+    const toRender = isOptions(dom) ? ((options = dom), undefined) : dom;
+    /*
+     * Sometimes `$.html()` is used without preloading html,
+     * so fallback non-existing options to the default ones.
+     */
+    const opts = {
+        ...this === null || this === void 0 ? void 0 : this._options,
+        ...(0, options_js_1.flattenOptions)(options),
+    };
+    return render(this, toRender, opts);
+}
+/**
+ * Render the document as XML.
+ *
+ * @category Static
+ * @param dom - Element to render.
+ * @returns THe rendered document.
+ */
+function xml(dom) {
+    const options = { ...this._options, xmlMode: true };
+    return render(this, dom, options);
+}
+/**
+ * Render the document as text.
+ *
+ * This returns the `textContent` of the passed elements. The result will
+ * include the contents of `<script>` and `<style>` elements. To avoid this, use
+ * `.prop('innerText')` instead.
+ *
+ * @category Static
+ * @param elements - Elements to render.
+ * @returns The rendered document.
+ */
+function text(elements) {
+    const elems = elements !== null && elements !== void 0 ? elements : (this ? this.root() : []);
+    let ret = '';
+    for (let i = 0; i < elems.length; i++) {
+        ret += (0, domutils_1.textContent)(elems[i]);
+    }
+    return ret;
+}
+function parseHTML(data, context, keepScripts = typeof context === 'boolean' ? context : false) {
+    if (!data || typeof data !== 'string') {
+        return null;
+    }
+    if (typeof context === 'boolean') {
+        keepScripts = context;
+    }
+    const parsed = this.load(data, this._options, false);
+    if (!keepScripts) {
+        parsed('script').remove();
+    }
+    /*
+     * The `children` array is used by Cheerio internally to group elements that
+     * share the same parents. When nodes created through `parseHTML` are
+     * inserted into previously-existing DOM structures, they will be removed
+     * from the `children` array. The results of `parseHTML` should remain
+     * constant across these operations, so a shallow copy should be returned.
+     */
+    return [...parsed.root()[0].children];
+}
+/**
+ * Sometimes you need to work with the top-level root element. To query it, you
+ * can use `$.root()`.
+ *
+ * @category Static
+ * @example
+ *
+ * ```js
+ * $.root().append('<ul id="vegetables"></ul>').html();
+ * //=> <ul id="fruits">...</ul><ul id="vegetables"></ul>
+ * ```
+ *
+ * @returns Cheerio instance wrapping the root node.
+ * @alias Cheerio.root
+ */
+function root() {
+    return this(this._root);
+}
+/**
+ * Checks to see if the `contained` DOM element is a descendant of the
+ * `container` DOM element.
+ *
+ * @category Static
+ * @param container - Potential parent node.
+ * @param contained - Potential child node.
+ * @returns Indicates if the nodes contain one another.
+ * @alias Cheerio.contains
+ * @see {@link https://api.jquery.com/jQuery.contains/}
+ */
+function contains(container, contained) {
+    // According to the jQuery API, an element does not "contain" itself
+    if (contained === container) {
+        return false;
+    }
+    /*
+     * Step up the descendants, stopping when the root element is reached
+     * (signaled by `.parent` returning a reference to the same object)
+     */
+    let next = contained;
+    while (next && next !== next.parent) {
+        next = next.parent;
+        if (next === container) {
+            return true;
+        }
+    }
+    return false;
+}
+/**
+ * Extract multiple values from a document, and store them in an object.
+ *
+ * @category Static
+ * @param map - An object containing key-value pairs. The keys are the names of
+ *   the properties to be created on the object, and the values are the
+ *   selectors to be used to extract the values.
+ * @returns An object containing the extracted values.
+ */
+function extract(map) {
+    return this.root().extract(map);
+}
+/**
+ * $.merge().
+ *
+ * @category Static
+ * @param arr1 - First array.
+ * @param arr2 - Second array.
+ * @returns `arr1`, with elements of `arr2` inserted.
+ * @alias Cheerio.merge
+ * @see {@link https://api.jquery.com/jQuery.merge/}
+ */
+function merge(arr1, arr2) {
+    if (!isArrayLike(arr1) || !isArrayLike(arr2)) {
+        return;
+    }
+    let newLength = arr1.length;
+    const len = +arr2.length;
+    for (let i = 0; i < len; i++) {
+        arr1[newLength++] = arr2[i];
+    }
+    arr1.length = newLength;
+    return arr1;
+}
+/**
+ * Checks if an object is array-like.
+ *
+ * @category Static
+ * @param item - Item to check.
+ * @returns Indicates if the item is array-like.
+ */
+function isArrayLike(item) {
+    if (Array.isArray(item)) {
+        return true;
+    }
+    if (typeof item !== 'object' ||
+        item === null ||
+        !('length' in item) ||
+        typeof item.length !== 'number' ||
+        item.length < 0) {
+        return false;
+    }
+    for (let i = 0; i < item.length; i++) {
+        if (!(i in item)) {
+            return false;
+        }
+    }
+    return true;
+}
+//# sourceMappingURL=static.js.map
+
+/***/ }),
+
+/***/ 4130:
+/***/ ((__unused_webpack_module, exports) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.isCheerio = isCheerio;
+exports.camelCase = camelCase;
+exports.cssCase = cssCase;
+exports.domEach = domEach;
+exports.isHtml = isHtml;
+/**
+ * Checks if an object is a Cheerio instance.
+ *
+ * @category Utils
+ * @param maybeCheerio - The object to check.
+ * @returns Whether the object is a Cheerio instance.
+ */
+function isCheerio(maybeCheerio) {
+    return maybeCheerio.cheerio != null;
+}
+/**
+ * Convert a string to camel case notation.
+ *
+ * @private
+ * @category Utils
+ * @param str - The string to be converted.
+ * @returns String in camel case notation.
+ */
+function camelCase(str) {
+    return str.replace(/[._-](\w|$)/g, (_, x) => x.toUpperCase());
+}
+/**
+ * Convert a string from camel case to "CSS case", where word boundaries are
+ * described by hyphens ("-") and all characters are lower-case.
+ *
+ * @private
+ * @category Utils
+ * @param str - The string to be converted.
+ * @returns String in "CSS case".
+ */
+function cssCase(str) {
+    return str.replace(/[A-Z]/g, '-$&').toLowerCase();
+}
+/**
+ * Iterate over each DOM element without creating intermediary Cheerio
+ * instances.
+ *
+ * This is indented for use internally to avoid otherwise unnecessary memory
+ * pressure introduced by _make.
+ *
+ * @category Utils
+ * @param array - The array to iterate over.
+ * @param fn - Function to call.
+ * @returns The original instance.
+ */
+function domEach(array, fn) {
+    const len = array.length;
+    for (let i = 0; i < len; i++)
+        fn(array[i], i);
+    return array;
+}
+var CharacterCode;
+(function (CharacterCode) {
+    CharacterCode[CharacterCode["LowerA"] = 97] = "LowerA";
+    CharacterCode[CharacterCode["LowerZ"] = 122] = "LowerZ";
+    CharacterCode[CharacterCode["UpperA"] = 65] = "UpperA";
+    CharacterCode[CharacterCode["UpperZ"] = 90] = "UpperZ";
+    CharacterCode[CharacterCode["Exclamation"] = 33] = "Exclamation";
+})(CharacterCode || (CharacterCode = {}));
+/**
+ * Check if string is HTML.
+ *
+ * Tests for a `<` within a string, immediate followed by a letter and
+ * eventually followed by a `>`.
+ *
+ * @private
+ * @category Utils
+ * @param str - The string to check.
+ * @returns Indicates if `str` is HTML.
+ */
+function isHtml(str) {
+    if (typeof str !== 'string') {
+        return false;
+    }
+    const tagStart = str.indexOf('<');
+    if (tagStart === -1 || tagStart > str.length - 3)
+        return false;
+    const tagChar = str.charCodeAt(tagStart + 1);
+    return (((tagChar >= CharacterCode.LowerA && tagChar <= CharacterCode.LowerZ) ||
+        (tagChar >= CharacterCode.UpperA && tagChar <= CharacterCode.UpperZ) ||
+        tagChar === CharacterCode.Exclamation) &&
+        str.includes('>', tagStart + 2));
+}
+//# sourceMappingURL=utils.js.map
+
+/***/ }),
+
+/***/ 1821:
+/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
+
+"use strict";
+
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
         };
-        this.onParseError(err);
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.Parser = void 0;
+const Tokenizer_js_1 = __importStar(__nccwpck_require__(5001));
+const decode_1 = __nccwpck_require__(1678);
+const formTags = new Set([
+    "input",
+    "option",
+    "optgroup",
+    "select",
+    "button",
+    "datalist",
+    "textarea",
+]);
+const pTag = new Set(["p"]);
+const tableSectionTags = new Set(["thead", "tbody"]);
+const ddtTags = new Set(["dd", "dt"]);
+const rtpTags = new Set(["rt", "rp"]);
+const openImpliesClose = new Map([
+    ["tr", new Set(["tr", "th", "td"])],
+    ["th", new Set(["th"])],
+    ["td", new Set(["thead", "th", "td"])],
+    ["body", new Set(["head", "link", "script"])],
+    ["li", new Set(["li"])],
+    ["p", pTag],
+    ["h1", pTag],
+    ["h2", pTag],
+    ["h3", pTag],
+    ["h4", pTag],
+    ["h5", pTag],
+    ["h6", pTag],
+    ["select", formTags],
+    ["input", formTags],
+    ["output", formTags],
+    ["button", formTags],
+    ["datalist", formTags],
+    ["textarea", formTags],
+    ["option", new Set(["option"])],
+    ["optgroup", new Set(["optgroup", "option"])],
+    ["dd", ddtTags],
+    ["dt", ddtTags],
+    ["address", pTag],
+    ["article", pTag],
+    ["aside", pTag],
+    ["blockquote", pTag],
+    ["details", pTag],
+    ["div", pTag],
+    ["dl", pTag],
+    ["fieldset", pTag],
+    ["figcaption", pTag],
+    ["figure", pTag],
+    ["footer", pTag],
+    ["form", pTag],
+    ["header", pTag],
+    ["hr", pTag],
+    ["main", pTag],
+    ["nav", pTag],
+    ["ol", pTag],
+    ["pre", pTag],
+    ["section", pTag],
+    ["table", pTag],
+    ["ul", pTag],
+    ["rt", rtpTags],
+    ["rp", rtpTags],
+    ["tbody", tableSectionTags],
+    ["tfoot", tableSectionTags],
+]);
+const voidElements = new Set([
+    "area",
+    "base",
+    "basefont",
+    "br",
+    "col",
+    "command",
+    "embed",
+    "frame",
+    "hr",
+    "img",
+    "input",
+    "isindex",
+    "keygen",
+    "link",
+    "meta",
+    "param",
+    "source",
+    "track",
+    "wbr",
+]);
+const foreignContextElements = new Set(["math", "svg"]);
+const htmlIntegrationElements = new Set([
+    "mi",
+    "mo",
+    "mn",
+    "ms",
+    "mtext",
+    "annotation-xml",
+    "foreignobject",
+    "desc",
+    "title",
+]);
+const reNameEnd = /\s|\//;
+class Parser {
+    constructor(cbs, options = {}) {
+        var _a, _b, _c, _d, _e, _f;
+        this.options = options;
+        /** The start index of the last event. */
+        this.startIndex = 0;
+        /** The end index of the last event. */
+        this.endIndex = 0;
+        /**
+         * Store the start index of the current open tag,
+         * so we can update the start index for attributes.
+         */
+        this.openTagStart = 0;
+        this.tagname = "";
+        this.attribname = "";
+        this.attribvalue = "";
+        this.attribs = null;
+        this.stack = [];
+        this.buffers = [];
+        this.bufferOffset = 0;
+        /** The index of the last written buffer. Used when resuming after a `pause()`. */
+        this.writeIndex = 0;
+        /** Indicates whether the parser has finished running / `.end` has been called. */
+        this.ended = false;
+        this.cbs = cbs !== null && cbs !== void 0 ? cbs : {};
+        this.htmlMode = !this.options.xmlMode;
+        this.lowerCaseTagNames = (_a = options.lowerCaseTags) !== null && _a !== void 0 ? _a : this.htmlMode;
+        this.lowerCaseAttributeNames =
+            (_b = options.lowerCaseAttributeNames) !== null && _b !== void 0 ? _b : this.htmlMode;
+        this.recognizeSelfClosing =
+            (_c = options.recognizeSelfClosing) !== null && _c !== void 0 ? _c : !this.htmlMode;
+        this.tokenizer = new ((_d = options.Tokenizer) !== null && _d !== void 0 ? _d : Tokenizer_js_1.default)(this.options, this);
+        this.foreignContext = [!this.htmlMode];
+        (_f = (_e = this.cbs).onparserinit) === null || _f === void 0 ? void 0 : _f.call(_e, this);
     }
-    //Stack events
-    onItemPush(node, tid, isTop) {
+    // Tokenizer event handlers
+    /** @internal */
+    ontext(start, endIndex) {
         var _a, _b;
-        (_b = (_a = this.treeAdapter).onItemPush) === null || _b === void 0 ? void 0 : _b.call(_a, node);
-        if (isTop && this.openElements.stackTop > 0)
-            this._setContextModes(node, tid);
+        const data = this.getSlice(start, endIndex);
+        this.endIndex = endIndex - 1;
+        (_b = (_a = this.cbs).ontext) === null || _b === void 0 ? void 0 : _b.call(_a, data);
+        this.startIndex = endIndex;
     }
-    onItemPop(node, isTop) {
+    /** @internal */
+    ontextentity(cp, endIndex) {
         var _a, _b;
-        if (this.options.sourceCodeLocationInfo) {
-            this._setEndLocation(node, this.currentToken);
+        this.endIndex = endIndex - 1;
+        (_b = (_a = this.cbs).ontext) === null || _b === void 0 ? void 0 : _b.call(_a, (0, decode_1.fromCodePoint)(cp));
+        this.startIndex = endIndex;
+    }
+    /**
+     * Checks if the current tag is a void element. Override this if you want
+     * to specify your own additional void elements.
+     */
+    isVoidElement(name) {
+        return this.htmlMode && voidElements.has(name);
+    }
+    /** @internal */
+    onopentagname(start, endIndex) {
+        this.endIndex = endIndex;
+        let name = this.getSlice(start, endIndex);
+        if (this.lowerCaseTagNames) {
+            name = name.toLowerCase();
         }
-        (_b = (_a = this.treeAdapter).onItemPop) === null || _b === void 0 ? void 0 : _b.call(_a, node, this.openElements.current);
-        if (isTop) {
-            let current;
-            let currentTagId;
-            if (this.openElements.stackTop === 0 && this.fragmentContext) {
-                current = this.fragmentContext;
-                currentTagId = this.fragmentContextID;
-            }
-            else {
-                ({ current, currentTagId } = this.openElements);
-            }
-            this._setContextModes(current, currentTagId);
-        }
+        this.emitOpenTag(name);
     }
-    _setContextModes(current, tid) {
-        const isHTML = current === this.document || this.treeAdapter.getNamespaceURI(current) === html_js_1.NS.HTML;
-        this.currentNotInHTML = !isHTML;
-        this.tokenizer.inForeignNode = !isHTML && !this._isIntegrationPoint(tid, current);
-    }
-    _switchToTextParsing(currentToken, nextTokenizerState) {
-        this._insertElement(currentToken, html_js_1.NS.HTML);
-        this.tokenizer.state = nextTokenizerState;
-        this.originalInsertionMode = this.insertionMode;
-        this.insertionMode = InsertionMode.TEXT;
-    }
-    switchToPlaintextParsing() {
-        this.insertionMode = InsertionMode.TEXT;
-        this.originalInsertionMode = InsertionMode.IN_BODY;
-        this.tokenizer.state = index_js_1.TokenizerMode.PLAINTEXT;
-    }
-    //Fragment parsing
-    _getAdjustedCurrentElement() {
-        return this.openElements.stackTop === 0 && this.fragmentContext
-            ? this.fragmentContext
-            : this.openElements.current;
-    }
-    _findFormInFragmentContext() {
-        let node = this.fragmentContext;
-        while (node) {
-            if (this.treeAdapter.getTagName(node) === html_js_1.TAG_NAMES.FORM) {
-                this.formElement = node;
-                break;
-            }
-            node = this.treeAdapter.getParentNode(node);
-        }
-    }
-    _initTokenizerForFragmentParsing() {
-        if (!this.fragmentContext || this.treeAdapter.getNamespaceURI(this.fragmentContext) !== html_js_1.NS.HTML) {
-            return;
-        }
-        switch (this.fragmentContextID) {
-            case html_js_1.TAG_ID.TITLE:
-            case html_js_1.TAG_ID.TEXTAREA: {
-                this.tokenizer.state = index_js_1.TokenizerMode.RCDATA;
-                break;
-            }
-            case html_js_1.TAG_ID.STYLE:
-            case html_js_1.TAG_ID.XMP:
-            case html_js_1.TAG_ID.IFRAME:
-            case html_js_1.TAG_ID.NOEMBED:
-            case html_js_1.TAG_ID.NOFRAMES:
-            case html_js_1.TAG_ID.NOSCRIPT: {
-                this.tokenizer.state = index_js_1.TokenizerMode.RAWTEXT;
-                break;
-            }
-            case html_js_1.TAG_ID.SCRIPT: {
-                this.tokenizer.state = index_js_1.TokenizerMode.SCRIPT_DATA;
-                break;
-            }
-            case html_js_1.TAG_ID.PLAINTEXT: {
-                this.tokenizer.state = index_js_1.TokenizerMode.PLAINTEXT;
-                break;
-            }
-            default:
-            // Do nothing
-        }
-    }
-    //Tree mutation
-    _setDocumentType(token) {
-        const name = token.name || '';
-        const publicId = token.publicId || '';
-        const systemId = token.systemId || '';
-        this.treeAdapter.setDocumentType(this.document, name, publicId, systemId);
-        if (token.location) {
-            const documentChildren = this.treeAdapter.getChildNodes(this.document);
-            const docTypeNode = documentChildren.find((node) => this.treeAdapter.isDocumentTypeNode(node));
-            if (docTypeNode) {
-                this.treeAdapter.setNodeSourceCodeLocation(docTypeNode, token.location);
+    emitOpenTag(name) {
+        var _a, _b, _c, _d;
+        this.openTagStart = this.startIndex;
+        this.tagname = name;
+        const impliesClose = this.htmlMode && openImpliesClose.get(name);
+        if (impliesClose) {
+            while (this.stack.length > 0 && impliesClose.has(this.stack[0])) {
+                const element = this.stack.shift();
+                (_b = (_a = this.cbs).onclosetag) === null || _b === void 0 ? void 0 : _b.call(_a, element, true);
             }
         }
-    }
-    _attachElementToTree(element, location) {
-        if (this.options.sourceCodeLocationInfo) {
-            const loc = location && Object.assign(Object.assign({}, location), { startTag: location });
-            this.treeAdapter.setNodeSourceCodeLocation(element, loc);
+        if (!this.isVoidElement(name)) {
+            this.stack.unshift(name);
+            if (this.htmlMode) {
+                if (foreignContextElements.has(name)) {
+                    this.foreignContext.unshift(true);
+                }
+                else if (htmlIntegrationElements.has(name)) {
+                    this.foreignContext.unshift(false);
+                }
+            }
         }
-        if (this._shouldFosterParentOnInsertion()) {
-            this._fosterParentElement(element);
+        (_d = (_c = this.cbs).onopentagname) === null || _d === void 0 ? void 0 : _d.call(_c, name);
+        if (this.cbs.onopentag)
+            this.attribs = {};
+    }
+    endOpenTag(isImplied) {
+        var _a, _b;
+        this.startIndex = this.openTagStart;
+        if (this.attribs) {
+            (_b = (_a = this.cbs).onopentag) === null || _b === void 0 ? void 0 : _b.call(_a, this.tagname, this.attribs, isImplied);
+            this.attribs = null;
+        }
+        if (this.cbs.onclosetag && this.isVoidElement(this.tagname)) {
+            this.cbs.onclosetag(this.tagname, true);
+        }
+        this.tagname = "";
+    }
+    /** @internal */
+    onopentagend(endIndex) {
+        this.endIndex = endIndex;
+        this.endOpenTag(false);
+        // Set `startIndex` for next node
+        this.startIndex = endIndex + 1;
+    }
+    /** @internal */
+    onclosetag(start, endIndex) {
+        var _a, _b, _c, _d, _e, _f, _g, _h;
+        this.endIndex = endIndex;
+        let name = this.getSlice(start, endIndex);
+        if (this.lowerCaseTagNames) {
+            name = name.toLowerCase();
+        }
+        if (this.htmlMode &&
+            (foreignContextElements.has(name) ||
+                htmlIntegrationElements.has(name))) {
+            this.foreignContext.shift();
+        }
+        if (!this.isVoidElement(name)) {
+            const pos = this.stack.indexOf(name);
+            if (pos !== -1) {
+                for (let index = 0; index <= pos; index++) {
+                    const element = this.stack.shift();
+                    // We know the stack has sufficient elements.
+                    (_b = (_a = this.cbs).onclosetag) === null || _b === void 0 ? void 0 : _b.call(_a, element, index !== pos);
+                }
+            }
+            else if (this.htmlMode && name === "p") {
+                // Implicit open before close
+                this.emitOpenTag("p");
+                this.closeCurrentTag(true);
+            }
+        }
+        else if (this.htmlMode && name === "br") {
+            // We can't use `emitOpenTag` for implicit open, as `br` would be implicitly closed.
+            (_d = (_c = this.cbs).onopentagname) === null || _d === void 0 ? void 0 : _d.call(_c, "br");
+            (_f = (_e = this.cbs).onopentag) === null || _f === void 0 ? void 0 : _f.call(_e, "br", {}, true);
+            (_h = (_g = this.cbs).onclosetag) === null || _h === void 0 ? void 0 : _h.call(_g, "br", false);
+        }
+        // Set `startIndex` for next node
+        this.startIndex = endIndex + 1;
+    }
+    /** @internal */
+    onselfclosingtag(endIndex) {
+        this.endIndex = endIndex;
+        if (this.recognizeSelfClosing || this.foreignContext[0]) {
+            this.closeCurrentTag(false);
+            // Set `startIndex` for next node
+            this.startIndex = endIndex + 1;
         }
         else {
-            const parent = this.openElements.currentTmplContentOrNode;
-            this.treeAdapter.appendChild(parent, element);
+            // Ignore the fact that the tag is self-closing.
+            this.onopentagend(endIndex);
         }
     }
-    _appendElement(token, namespaceURI) {
-        const element = this.treeAdapter.createElement(token.tagName, namespaceURI, token.attrs);
-        this._attachElementToTree(element, token.location);
-    }
-    _insertElement(token, namespaceURI) {
-        const element = this.treeAdapter.createElement(token.tagName, namespaceURI, token.attrs);
-        this._attachElementToTree(element, token.location);
-        this.openElements.push(element, token.tagID);
-    }
-    _insertFakeElement(tagName, tagID) {
-        const element = this.treeAdapter.createElement(tagName, html_js_1.NS.HTML, []);
-        this._attachElementToTree(element, null);
-        this.openElements.push(element, tagID);
-    }
-    _insertTemplate(token) {
-        const tmpl = this.treeAdapter.createElement(token.tagName, html_js_1.NS.HTML, token.attrs);
-        const content = this.treeAdapter.createDocumentFragment();
-        this.treeAdapter.setTemplateContent(tmpl, content);
-        this._attachElementToTree(tmpl, token.location);
-        this.openElements.push(tmpl, token.tagID);
-        if (this.options.sourceCodeLocationInfo)
-            this.treeAdapter.setNodeSourceCodeLocation(content, null);
-    }
-    _insertFakeRootElement() {
-        const element = this.treeAdapter.createElement(html_js_1.TAG_NAMES.HTML, html_js_1.NS.HTML, []);
-        if (this.options.sourceCodeLocationInfo)
-            this.treeAdapter.setNodeSourceCodeLocation(element, null);
-        this.treeAdapter.appendChild(this.openElements.current, element);
-        this.openElements.push(element, html_js_1.TAG_ID.HTML);
-    }
-    _appendCommentNode(token, parent) {
-        const commentNode = this.treeAdapter.createCommentNode(token.data);
-        this.treeAdapter.appendChild(parent, commentNode);
-        if (this.options.sourceCodeLocationInfo) {
-            this.treeAdapter.setNodeSourceCodeLocation(commentNode, token.location);
+    closeCurrentTag(isOpenImplied) {
+        var _a, _b;
+        const name = this.tagname;
+        this.endOpenTag(isOpenImplied);
+        // Self-closing tags will be on the top of the stack
+        if (this.stack[0] === name) {
+            // If the opening tag isn't implied, the closing tag has to be implied.
+            (_b = (_a = this.cbs).onclosetag) === null || _b === void 0 ? void 0 : _b.call(_a, name, !isOpenImplied);
+            this.stack.shift();
         }
     }
-    _insertCharacters(token) {
-        let parent;
-        let beforeElement;
-        if (this._shouldFosterParentOnInsertion()) {
-            ({ parent, beforeElement } = this._findFosterParentingLocation());
-            if (beforeElement) {
-                this.treeAdapter.insertTextBefore(parent, token.chars, beforeElement);
-            }
-            else {
-                this.treeAdapter.insertText(parent, token.chars);
-            }
-        }
-        else {
-            parent = this.openElements.currentTmplContentOrNode;
-            this.treeAdapter.insertText(parent, token.chars);
-        }
-        if (!token.location)
-            return;
-        const siblings = this.treeAdapter.getChildNodes(parent);
-        const textNodeIdx = beforeElement ? siblings.lastIndexOf(beforeElement) : siblings.length;
-        const textNode = siblings[textNodeIdx - 1];
-        //NOTE: if we have a location assigned by another token, then just update the end position
-        const tnLoc = this.treeAdapter.getNodeSourceCodeLocation(textNode);
-        if (tnLoc) {
-            const { endLine, endCol, endOffset } = token.location;
-            this.treeAdapter.updateNodeSourceCodeLocation(textNode, { endLine, endCol, endOffset });
-        }
-        else if (this.options.sourceCodeLocationInfo) {
-            this.treeAdapter.setNodeSourceCodeLocation(textNode, token.location);
-        }
+    /** @internal */
+    onattribname(start, endIndex) {
+        this.startIndex = start;
+        const name = this.getSlice(start, endIndex);
+        this.attribname = this.lowerCaseAttributeNames
+            ? name.toLowerCase()
+            : name;
     }
-    _adoptNodes(donor, recipient) {
-        for (let child = this.treeAdapter.getFirstChild(donor); child; child = this.treeAdapter.getFirstChild(donor)) {
-            this.treeAdapter.detachNode(child);
-            this.treeAdapter.appendChild(recipient, child);
-        }
+    /** @internal */
+    onattribdata(start, endIndex) {
+        this.attribvalue += this.getSlice(start, endIndex);
     }
-    _setEndLocation(element, closingToken) {
-        if (this.treeAdapter.getNodeSourceCodeLocation(element) && closingToken.location) {
-            const ctLoc = closingToken.location;
-            const tn = this.treeAdapter.getTagName(element);
-            const endLoc = 
-            // NOTE: For cases like <p> <p> </p> - First 'p' closes without a closing
-            // tag and for cases like <td> <p> </td> - 'p' closes without a closing tag.
-            closingToken.type === token_js_1.TokenType.END_TAG && tn === closingToken.tagName
-                ? {
-                    endTag: Object.assign({}, ctLoc),
-                    endLine: ctLoc.endLine,
-                    endCol: ctLoc.endCol,
-                    endOffset: ctLoc.endOffset,
-                }
-                : {
-                    endLine: ctLoc.startLine,
-                    endCol: ctLoc.startCol,
-                    endOffset: ctLoc.startOffset,
-                };
-            this.treeAdapter.updateNodeSourceCodeLocation(element, endLoc);
-        }
+    /** @internal */
+    onattribentity(cp) {
+        this.attribvalue += (0, decode_1.fromCodePoint)(cp);
     }
-    //Token processing
-    shouldProcessStartTagTokenInForeignContent(token) {
-        // Check that neither current === document, or ns === NS.HTML
-        if (!this.currentNotInHTML)
-            return false;
-        let current;
-        let currentTagId;
-        if (this.openElements.stackTop === 0 && this.fragmentContext) {
-            current = this.fragmentContext;
-            currentTagId = this.fragmentContextID;
+    /** @internal */
+    onattribend(quote, endIndex) {
+        var _a, _b;
+        this.endIndex = endIndex;
+        (_b = (_a = this.cbs).onattribute) === null || _b === void 0 ? void 0 : _b.call(_a, this.attribname, this.attribvalue, quote === Tokenizer_js_1.QuoteType.Double
+            ? '"'
+            : quote === Tokenizer_js_1.QuoteType.Single
+                ? "'"
+                : quote === Tokenizer_js_1.QuoteType.NoValue
+                    ? undefined
+                    : null);
+        if (this.attribs &&
+            !Object.prototype.hasOwnProperty.call(this.attribs, this.attribname)) {
+            this.attribs[this.attribname] = this.attribvalue;
+        }
+        this.attribvalue = "";
+    }
+    getInstructionName(value) {
+        const index = value.search(reNameEnd);
+        let name = index < 0 ? value : value.substr(0, index);
+        if (this.lowerCaseTagNames) {
+            name = name.toLowerCase();
+        }
+        return name;
+    }
+    /** @internal */
+    ondeclaration(start, endIndex) {
+        this.endIndex = endIndex;
+        const value = this.getSlice(start, endIndex);
+        if (this.cbs.onprocessinginstruction) {
+            const name = this.getInstructionName(value);
+            this.cbs.onprocessinginstruction(`!${name}`, `!${value}`);
+        }
+        // Set `startIndex` for next node
+        this.startIndex = endIndex + 1;
+    }
+    /** @internal */
+    onprocessinginstruction(start, endIndex) {
+        this.endIndex = endIndex;
+        const value = this.getSlice(start, endIndex);
+        if (this.cbs.onprocessinginstruction) {
+            const name = this.getInstructionName(value);
+            this.cbs.onprocessinginstruction(`?${name}`, `?${value}`);
+        }
+        // Set `startIndex` for next node
+        this.startIndex = endIndex + 1;
+    }
+    /** @internal */
+    oncomment(start, endIndex, offset) {
+        var _a, _b, _c, _d;
+        this.endIndex = endIndex;
+        (_b = (_a = this.cbs).oncomment) === null || _b === void 0 ? void 0 : _b.call(_a, this.getSlice(start, endIndex - offset));
+        (_d = (_c = this.cbs).oncommentend) === null || _d === void 0 ? void 0 : _d.call(_c);
+        // Set `startIndex` for next node
+        this.startIndex = endIndex + 1;
+    }
+    /** @internal */
+    oncdata(start, endIndex, offset) {
+        var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k;
+        this.endIndex = endIndex;
+        const value = this.getSlice(start, endIndex - offset);
+        if (!this.htmlMode || this.options.recognizeCDATA) {
+            (_b = (_a = this.cbs).oncdatastart) === null || _b === void 0 ? void 0 : _b.call(_a);
+            (_d = (_c = this.cbs).ontext) === null || _d === void 0 ? void 0 : _d.call(_c, value);
+            (_f = (_e = this.cbs).oncdataend) === null || _f === void 0 ? void 0 : _f.call(_e);
         }
         else {
-            ({ current, currentTagId } = this.openElements);
+            (_h = (_g = this.cbs).oncomment) === null || _h === void 0 ? void 0 : _h.call(_g, `[CDATA[${value}]]`);
+            (_k = (_j = this.cbs).oncommentend) === null || _k === void 0 ? void 0 : _k.call(_j);
         }
-        if (token.tagID === html_js_1.TAG_ID.SVG &&
-            this.treeAdapter.getTagName(current) === html_js_1.TAG_NAMES.ANNOTATION_XML &&
-            this.treeAdapter.getNamespaceURI(current) === html_js_1.NS.MATHML) {
-            return false;
-        }
-        return (
-        // Check that `current` is not an integration point for HTML or MathML elements.
-        this.tokenizer.inForeignNode ||
-            // If it _is_ an integration point, then we might have to check that it is not an HTML
-            // integration point.
-            ((token.tagID === html_js_1.TAG_ID.MGLYPH || token.tagID === html_js_1.TAG_ID.MALIGNMARK) &&
-                !this._isIntegrationPoint(currentTagId, current, html_js_1.NS.HTML)));
+        // Set `startIndex` for next node
+        this.startIndex = endIndex + 1;
     }
-    _processToken(token) {
-        switch (token.type) {
-            case token_js_1.TokenType.CHARACTER: {
-                this.onCharacter(token);
-                break;
-            }
-            case token_js_1.TokenType.NULL_CHARACTER: {
-                this.onNullCharacter(token);
-                break;
-            }
-            case token_js_1.TokenType.COMMENT: {
-                this.onComment(token);
-                break;
-            }
-            case token_js_1.TokenType.DOCTYPE: {
-                this.onDoctype(token);
-                break;
-            }
-            case token_js_1.TokenType.START_TAG: {
-                this._processStartTag(token);
-                break;
-            }
-            case token_js_1.TokenType.END_TAG: {
-                this.onEndTag(token);
-                break;
-            }
-            case token_js_1.TokenType.EOF: {
-                this.onEof(token);
-                break;
-            }
-            case token_js_1.TokenType.WHITESPACE_CHARACTER: {
-                this.onWhitespaceCharacter(token);
-                break;
+    /** @internal */
+    onend() {
+        var _a, _b;
+        if (this.cbs.onclosetag) {
+            // Set the end index for all remaining tags
+            this.endIndex = this.startIndex;
+            for (let index = 0; index < this.stack.length; index++) {
+                this.cbs.onclosetag(this.stack[index], true);
             }
         }
+        (_b = (_a = this.cbs).onend) === null || _b === void 0 ? void 0 : _b.call(_a);
     }
-    //Integration points
-    _isIntegrationPoint(tid, element, foreignNS) {
-        const ns = this.treeAdapter.getNamespaceURI(element);
-        const attrs = this.treeAdapter.getAttrList(element);
-        return foreignContent.isIntegrationPoint(tid, ns, attrs, foreignNS);
+    /**
+     * Resets the parser to a blank state, ready to parse a new HTML document
+     */
+    reset() {
+        var _a, _b, _c, _d;
+        (_b = (_a = this.cbs).onreset) === null || _b === void 0 ? void 0 : _b.call(_a);
+        this.tokenizer.reset();
+        this.tagname = "";
+        this.attribname = "";
+        this.attribs = null;
+        this.stack.length = 0;
+        this.startIndex = 0;
+        this.endIndex = 0;
+        (_d = (_c = this.cbs).onparserinit) === null || _d === void 0 ? void 0 : _d.call(_c, this);
+        this.buffers.length = 0;
+        this.foreignContext.length = 0;
+        this.foreignContext.unshift(!this.htmlMode);
+        this.bufferOffset = 0;
+        this.writeIndex = 0;
+        this.ended = false;
     }
-    //Active formatting elements reconstruction
-    _reconstructActiveFormattingElements() {
-        const listLength = this.activeFormattingElements.entries.length;
-        if (listLength) {
-            const endIndex = this.activeFormattingElements.entries.findIndex((entry) => entry.type === formatting_element_list_js_1.EntryType.Marker || this.openElements.contains(entry.element));
-            const unopenIdx = endIndex < 0 ? listLength - 1 : endIndex - 1;
-            for (let i = unopenIdx; i >= 0; i--) {
-                const entry = this.activeFormattingElements.entries[i];
-                this._insertElement(entry.token, this.treeAdapter.getNamespaceURI(entry.element));
-                entry.element = this.openElements.current;
-            }
+    /**
+     * Resets the parser, then parses a complete document and
+     * pushes it to the handler.
+     *
+     * @param data Document to parse.
+     */
+    parseComplete(data) {
+        this.reset();
+        this.end(data);
+    }
+    getSlice(start, end) {
+        while (start - this.bufferOffset >= this.buffers[0].length) {
+            this.shiftBuffer();
         }
-    }
-    //Close elements
-    _closeTableCell() {
-        this.openElements.generateImpliedEndTags();
-        this.openElements.popUntilTableCellPopped();
-        this.activeFormattingElements.clearToLastMarker();
-        this.insertionMode = InsertionMode.IN_ROW;
-    }
-    _closePElement() {
-        this.openElements.generateImpliedEndTagsWithExclusion(html_js_1.TAG_ID.P);
-        this.openElements.popUntilTagNamePopped(html_js_1.TAG_ID.P);
-    }
-    //Insertion modes
-    _resetInsertionMode() {
-        for (let i = this.openElements.stackTop; i >= 0; i--) {
-            //Insertion mode reset map
-            switch (i === 0 && this.fragmentContext ? this.fragmentContextID : this.openElements.tagIDs[i]) {
-                case html_js_1.TAG_ID.TR: {
-                    this.insertionMode = InsertionMode.IN_ROW;
-                    return;
-                }
-                case html_js_1.TAG_ID.TBODY:
-                case html_js_1.TAG_ID.THEAD:
-                case html_js_1.TAG_ID.TFOOT: {
-                    this.insertionMode = InsertionMode.IN_TABLE_BODY;
-                    return;
-                }
-                case html_js_1.TAG_ID.CAPTION: {
-                    this.insertionMode = InsertionMode.IN_CAPTION;
-                    return;
-                }
-                case html_js_1.TAG_ID.COLGROUP: {
-                    this.insertionMode = InsertionMode.IN_COLUMN_GROUP;
-                    return;
-                }
-                case html_js_1.TAG_ID.TABLE: {
-                    this.insertionMode = InsertionMode.IN_TABLE;
-                    return;
-                }
-                case html_js_1.TAG_ID.BODY: {
-                    this.insertionMode = InsertionMode.IN_BODY;
-                    return;
-                }
-                case html_js_1.TAG_ID.FRAMESET: {
-                    this.insertionMode = InsertionMode.IN_FRAMESET;
-                    return;
-                }
-                case html_js_1.TAG_ID.SELECT: {
-                    this._resetInsertionModeForSelect(i);
-                    return;
-                }
-                case html_js_1.TAG_ID.TEMPLATE: {
-                    this.insertionMode = this.tmplInsertionModeStack[0];
-                    return;
-                }
-                case html_js_1.TAG_ID.HTML: {
-                    this.insertionMode = this.headElement ? InsertionMode.AFTER_HEAD : InsertionMode.BEFORE_HEAD;
-                    return;
-                }
-                case html_js_1.TAG_ID.TD:
-                case html_js_1.TAG_ID.TH: {
-                    if (i > 0) {
-                        this.insertionMode = InsertionMode.IN_CELL;
-                        return;
-                    }
-                    break;
-                }
-                case html_js_1.TAG_ID.HEAD: {
-                    if (i > 0) {
-                        this.insertionMode = InsertionMode.IN_HEAD;
-                        return;
-                    }
-                    break;
-                }
-            }
+        let slice = this.buffers[0].slice(start - this.bufferOffset, end - this.bufferOffset);
+        while (end - this.bufferOffset > this.buffers[0].length) {
+            this.shiftBuffer();
+            slice += this.buffers[0].slice(0, end - this.bufferOffset);
         }
-        this.insertionMode = InsertionMode.IN_BODY;
+        return slice;
     }
-    _resetInsertionModeForSelect(selectIdx) {
-        if (selectIdx > 0) {
-            for (let i = selectIdx - 1; i > 0; i--) {
-                const tn = this.openElements.tagIDs[i];
-                if (tn === html_js_1.TAG_ID.TEMPLATE) {
-                    break;
-                }
-                else if (tn === html_js_1.TAG_ID.TABLE) {
-                    this.insertionMode = InsertionMode.IN_SELECT_IN_TABLE;
-                    return;
-                }
-            }
-        }
-        this.insertionMode = InsertionMode.IN_SELECT;
+    shiftBuffer() {
+        this.bufferOffset += this.buffers[0].length;
+        this.writeIndex--;
+        this.buffers.shift();
     }
-    //Foster parenting
-    _isElementCausesFosterParenting(tn) {
-        return TABLE_STRUCTURE_TAGS.has(tn);
-    }
-    _shouldFosterParentOnInsertion() {
-        return this.fosterParentingEnabled && this._isElementCausesFosterParenting(this.openElements.currentTagId);
-    }
-    _findFosterParentingLocation() {
-        for (let i = this.openElements.stackTop; i >= 0; i--) {
-            const openElement = this.openElements.items[i];
-            switch (this.openElements.tagIDs[i]) {
-                case html_js_1.TAG_ID.TEMPLATE: {
-                    if (this.treeAdapter.getNamespaceURI(openElement) === html_js_1.NS.HTML) {
-                        return { parent: this.treeAdapter.getTemplateContent(openElement), beforeElement: null };
-                    }
-                    break;
-                }
-                case html_js_1.TAG_ID.TABLE: {
-                    const parent = this.treeAdapter.getParentNode(openElement);
-                    if (parent) {
-                        return { parent, beforeElement: openElement };
-                    }
-                    return { parent: this.openElements.items[i - 1], beforeElement: null };
-                }
-                default:
-                // Do nothing
-            }
-        }
-        return { parent: this.openElements.items[0], beforeElement: null };
-    }
-    _fosterParentElement(element) {
-        const location = this._findFosterParentingLocation();
-        if (location.beforeElement) {
-            this.treeAdapter.insertBefore(location.parent, element, location.beforeElement);
-        }
-        else {
-            this.treeAdapter.appendChild(location.parent, element);
-        }
-    }
-    //Special elements
-    _isSpecialElement(element, id) {
-        const ns = this.treeAdapter.getNamespaceURI(element);
-        return html_js_1.SPECIAL_ELEMENTS[ns].has(id);
-    }
-    onCharacter(token) {
-        this.skipNextNewLine = false;
-        if (this.tokenizer.inForeignNode) {
-            characterInForeignContent(this, token);
+    /**
+     * Parses a chunk of data and calls the corresponding callbacks.
+     *
+     * @param chunk Chunk to parse.
+     */
+    write(chunk) {
+        var _a, _b;
+        if (this.ended) {
+            (_b = (_a = this.cbs).onerror) === null || _b === void 0 ? void 0 : _b.call(_a, new Error(".write() after done!"));
             return;
         }
-        switch (this.insertionMode) {
-            case InsertionMode.INITIAL: {
-                tokenInInitialMode(this, token);
-                break;
-            }
-            case InsertionMode.BEFORE_HTML: {
-                tokenBeforeHtml(this, token);
-                break;
-            }
-            case InsertionMode.BEFORE_HEAD: {
-                tokenBeforeHead(this, token);
-                break;
-            }
-            case InsertionMode.IN_HEAD: {
-                tokenInHead(this, token);
-                break;
-            }
-            case InsertionMode.IN_HEAD_NO_SCRIPT: {
-                tokenInHeadNoScript(this, token);
-                break;
-            }
-            case InsertionMode.AFTER_HEAD: {
-                tokenAfterHead(this, token);
-                break;
-            }
-            case InsertionMode.IN_BODY:
-            case InsertionMode.IN_CAPTION:
-            case InsertionMode.IN_CELL:
-            case InsertionMode.IN_TEMPLATE: {
-                characterInBody(this, token);
-                break;
-            }
-            case InsertionMode.TEXT:
-            case InsertionMode.IN_SELECT:
-            case InsertionMode.IN_SELECT_IN_TABLE: {
-                this._insertCharacters(token);
-                break;
-            }
-            case InsertionMode.IN_TABLE:
-            case InsertionMode.IN_TABLE_BODY:
-            case InsertionMode.IN_ROW: {
-                characterInTable(this, token);
-                break;
-            }
-            case InsertionMode.IN_TABLE_TEXT: {
-                characterInTableText(this, token);
-                break;
-            }
-            case InsertionMode.IN_COLUMN_GROUP: {
-                tokenInColumnGroup(this, token);
-                break;
-            }
-            case InsertionMode.AFTER_BODY: {
-                tokenAfterBody(this, token);
-                break;
-            }
-            case InsertionMode.AFTER_AFTER_BODY: {
-                tokenAfterAfterBody(this, token);
-                break;
-            }
-            default:
-            // Do nothing
-        }
-    }
-    onNullCharacter(token) {
-        this.skipNextNewLine = false;
-        if (this.tokenizer.inForeignNode) {
-            nullCharacterInForeignContent(this, token);
-            return;
-        }
-        switch (this.insertionMode) {
-            case InsertionMode.INITIAL: {
-                tokenInInitialMode(this, token);
-                break;
-            }
-            case InsertionMode.BEFORE_HTML: {
-                tokenBeforeHtml(this, token);
-                break;
-            }
-            case InsertionMode.BEFORE_HEAD: {
-                tokenBeforeHead(this, token);
-                break;
-            }
-            case InsertionMode.IN_HEAD: {
-                tokenInHead(this, token);
-                break;
-            }
-            case InsertionMode.IN_HEAD_NO_SCRIPT: {
-                tokenInHeadNoScript(this, token);
-                break;
-            }
-            case InsertionMode.AFTER_HEAD: {
-                tokenAfterHead(this, token);
-                break;
-            }
-            case InsertionMode.TEXT: {
-                this._insertCharacters(token);
-                break;
-            }
-            case InsertionMode.IN_TABLE:
-            case InsertionMode.IN_TABLE_BODY:
-            case InsertionMode.IN_ROW: {
-                characterInTable(this, token);
-                break;
-            }
-            case InsertionMode.IN_COLUMN_GROUP: {
-                tokenInColumnGroup(this, token);
-                break;
-            }
-            case InsertionMode.AFTER_BODY: {
-                tokenAfterBody(this, token);
-                break;
-            }
-            case InsertionMode.AFTER_AFTER_BODY: {
-                tokenAfterAfterBody(this, token);
-                break;
-            }
-            default:
-            // Do nothing
-        }
-    }
-    onComment(token) {
-        this.skipNextNewLine = false;
-        if (this.currentNotInHTML) {
-            appendComment(this, token);
-            return;
-        }
-        switch (this.insertionMode) {
-            case InsertionMode.INITIAL:
-            case InsertionMode.BEFORE_HTML:
-            case InsertionMode.BEFORE_HEAD:
-            case InsertionMode.IN_HEAD:
-            case InsertionMode.IN_HEAD_NO_SCRIPT:
-            case InsertionMode.AFTER_HEAD:
-            case InsertionMode.IN_BODY:
-            case InsertionMode.IN_TABLE:
-            case InsertionMode.IN_CAPTION:
-            case InsertionMode.IN_COLUMN_GROUP:
-            case InsertionMode.IN_TABLE_BODY:
-            case InsertionMode.IN_ROW:
-            case InsertionMode.IN_CELL:
-            case InsertionMode.IN_SELECT:
-            case InsertionMode.IN_SELECT_IN_TABLE:
-            case InsertionMode.IN_TEMPLATE:
-            case InsertionMode.IN_FRAMESET:
-            case InsertionMode.AFTER_FRAMESET: {
-                appendComment(this, token);
-                break;
-            }
-            case InsertionMode.IN_TABLE_TEXT: {
-                tokenInTableText(this, token);
-                break;
-            }
-            case InsertionMode.AFTER_BODY: {
-                appendCommentToRootHtmlElement(this, token);
-                break;
-            }
-            case InsertionMode.AFTER_AFTER_BODY:
-            case InsertionMode.AFTER_AFTER_FRAMESET: {
-                appendCommentToDocument(this, token);
-                break;
-            }
-            default:
-            // Do nothing
-        }
-    }
-    onDoctype(token) {
-        this.skipNextNewLine = false;
-        switch (this.insertionMode) {
-            case InsertionMode.INITIAL: {
-                doctypeInInitialMode(this, token);
-                break;
-            }
-            case InsertionMode.BEFORE_HEAD:
-            case InsertionMode.IN_HEAD:
-            case InsertionMode.IN_HEAD_NO_SCRIPT:
-            case InsertionMode.AFTER_HEAD: {
-                this._err(token, error_codes_js_1.ERR.misplacedDoctype);
-                break;
-            }
-            case InsertionMode.IN_TABLE_TEXT: {
-                tokenInTableText(this, token);
-                break;
-            }
-            default:
-            // Do nothing
-        }
-    }
-    onStartTag(token) {
-        this.skipNextNewLine = false;
-        this.currentToken = token;
-        this._processStartTag(token);
-        if (token.selfClosing && !token.ackSelfClosing) {
-            this._err(token, error_codes_js_1.ERR.nonVoidHtmlElementStartTagWithTrailingSolidus);
+        this.buffers.push(chunk);
+        if (this.tokenizer.running) {
+            this.tokenizer.write(chunk);
+            this.writeIndex++;
         }
     }
     /**
-     * Processes a given start tag.
+     * Parses the end of the buffer and clears the stack, calls onend.
      *
-     * `onStartTag` checks if a self-closing tag was recognized. When a token
-     * is moved inbetween multiple insertion modes, this check for self-closing
-     * could lead to false positives. To avoid this, `_processStartTag` is used
-     * for nested calls.
-     *
-     * @param token The token to process.
+     * @param chunk Optional final chunk to parse.
      */
-    _processStartTag(token) {
-        if (this.shouldProcessStartTagTokenInForeignContent(token)) {
-            startTagInForeignContent(this, token);
-        }
-        else {
-            this._startTagOutsideForeignContent(token);
-        }
-    }
-    _startTagOutsideForeignContent(token) {
-        switch (this.insertionMode) {
-            case InsertionMode.INITIAL: {
-                tokenInInitialMode(this, token);
-                break;
-            }
-            case InsertionMode.BEFORE_HTML: {
-                startTagBeforeHtml(this, token);
-                break;
-            }
-            case InsertionMode.BEFORE_HEAD: {
-                startTagBeforeHead(this, token);
-                break;
-            }
-            case InsertionMode.IN_HEAD: {
-                startTagInHead(this, token);
-                break;
-            }
-            case InsertionMode.IN_HEAD_NO_SCRIPT: {
-                startTagInHeadNoScript(this, token);
-                break;
-            }
-            case InsertionMode.AFTER_HEAD: {
-                startTagAfterHead(this, token);
-                break;
-            }
-            case InsertionMode.IN_BODY: {
-                startTagInBody(this, token);
-                break;
-            }
-            case InsertionMode.IN_TABLE: {
-                startTagInTable(this, token);
-                break;
-            }
-            case InsertionMode.IN_TABLE_TEXT: {
-                tokenInTableText(this, token);
-                break;
-            }
-            case InsertionMode.IN_CAPTION: {
-                startTagInCaption(this, token);
-                break;
-            }
-            case InsertionMode.IN_COLUMN_GROUP: {
-                startTagInColumnGroup(this, token);
-                break;
-            }
-            case InsertionMode.IN_TABLE_BODY: {
-                startTagInTableBody(this, token);
-                break;
-            }
-            case InsertionMode.IN_ROW: {
-                startTagInRow(this, token);
-                break;
-            }
-            case InsertionMode.IN_CELL: {
-                startTagInCell(this, token);
-                break;
-            }
-            case InsertionMode.IN_SELECT: {
-                startTagInSelect(this, token);
-                break;
-            }
-            case InsertionMode.IN_SELECT_IN_TABLE: {
-                startTagInSelectInTable(this, token);
-                break;
-            }
-            case InsertionMode.IN_TEMPLATE: {
-                startTagInTemplate(this, token);
-                break;
-            }
-            case InsertionMode.AFTER_BODY: {
-                startTagAfterBody(this, token);
-                break;
-            }
-            case InsertionMode.IN_FRAMESET: {
-                startTagInFrameset(this, token);
-                break;
-            }
-            case InsertionMode.AFTER_FRAMESET: {
-                startTagAfterFrameset(this, token);
-                break;
-            }
-            case InsertionMode.AFTER_AFTER_BODY: {
-                startTagAfterAfterBody(this, token);
-                break;
-            }
-            case InsertionMode.AFTER_AFTER_FRAMESET: {
-                startTagAfterAfterFrameset(this, token);
-                break;
-            }
-            default:
-            // Do nothing
-        }
-    }
-    onEndTag(token) {
-        this.skipNextNewLine = false;
-        this.currentToken = token;
-        if (this.currentNotInHTML) {
-            endTagInForeignContent(this, token);
-        }
-        else {
-            this._endTagOutsideForeignContent(token);
-        }
-    }
-    _endTagOutsideForeignContent(token) {
-        switch (this.insertionMode) {
-            case InsertionMode.INITIAL: {
-                tokenInInitialMode(this, token);
-                break;
-            }
-            case InsertionMode.BEFORE_HTML: {
-                endTagBeforeHtml(this, token);
-                break;
-            }
-            case InsertionMode.BEFORE_HEAD: {
-                endTagBeforeHead(this, token);
-                break;
-            }
-            case InsertionMode.IN_HEAD: {
-                endTagInHead(this, token);
-                break;
-            }
-            case InsertionMode.IN_HEAD_NO_SCRIPT: {
-                endTagInHeadNoScript(this, token);
-                break;
-            }
-            case InsertionMode.AFTER_HEAD: {
-                endTagAfterHead(this, token);
-                break;
-            }
-            case InsertionMode.IN_BODY: {
-                endTagInBody(this, token);
-                break;
-            }
-            case InsertionMode.TEXT: {
-                endTagInText(this, token);
-                break;
-            }
-            case InsertionMode.IN_TABLE: {
-                endTagInTable(this, token);
-                break;
-            }
-            case InsertionMode.IN_TABLE_TEXT: {
-                tokenInTableText(this, token);
-                break;
-            }
-            case InsertionMode.IN_CAPTION: {
-                endTagInCaption(this, token);
-                break;
-            }
-            case InsertionMode.IN_COLUMN_GROUP: {
-                endTagInColumnGroup(this, token);
-                break;
-            }
-            case InsertionMode.IN_TABLE_BODY: {
-                endTagInTableBody(this, token);
-                break;
-            }
-            case InsertionMode.IN_ROW: {
-                endTagInRow(this, token);
-                break;
-            }
-            case InsertionMode.IN_CELL: {
-                endTagInCell(this, token);
-                break;
-            }
-            case InsertionMode.IN_SELECT: {
-                endTagInSelect(this, token);
-                break;
-            }
-            case InsertionMode.IN_SELECT_IN_TABLE: {
-                endTagInSelectInTable(this, token);
-                break;
-            }
-            case InsertionMode.IN_TEMPLATE: {
-                endTagInTemplate(this, token);
-                break;
-            }
-            case InsertionMode.AFTER_BODY: {
-                endTagAfterBody(this, token);
-                break;
-            }
-            case InsertionMode.IN_FRAMESET: {
-                endTagInFrameset(this, token);
-                break;
-            }
-            case InsertionMode.AFTER_FRAMESET: {
-                endTagAfterFrameset(this, token);
-                break;
-            }
-            case InsertionMode.AFTER_AFTER_BODY: {
-                tokenAfterAfterBody(this, token);
-                break;
-            }
-            default:
-            // Do nothing
-        }
-    }
-    onEof(token) {
-        switch (this.insertionMode) {
-            case InsertionMode.INITIAL: {
-                tokenInInitialMode(this, token);
-                break;
-            }
-            case InsertionMode.BEFORE_HTML: {
-                tokenBeforeHtml(this, token);
-                break;
-            }
-            case InsertionMode.BEFORE_HEAD: {
-                tokenBeforeHead(this, token);
-                break;
-            }
-            case InsertionMode.IN_HEAD: {
-                tokenInHead(this, token);
-                break;
-            }
-            case InsertionMode.IN_HEAD_NO_SCRIPT: {
-                tokenInHeadNoScript(this, token);
-                break;
-            }
-            case InsertionMode.AFTER_HEAD: {
-                tokenAfterHead(this, token);
-                break;
-            }
-            case InsertionMode.IN_BODY:
-            case InsertionMode.IN_TABLE:
-            case InsertionMode.IN_CAPTION:
-            case InsertionMode.IN_COLUMN_GROUP:
-            case InsertionMode.IN_TABLE_BODY:
-            case InsertionMode.IN_ROW:
-            case InsertionMode.IN_CELL:
-            case InsertionMode.IN_SELECT:
-            case InsertionMode.IN_SELECT_IN_TABLE: {
-                eofInBody(this, token);
-                break;
-            }
-            case InsertionMode.TEXT: {
-                eofInText(this, token);
-                break;
-            }
-            case InsertionMode.IN_TABLE_TEXT: {
-                tokenInTableText(this, token);
-                break;
-            }
-            case InsertionMode.IN_TEMPLATE: {
-                eofInTemplate(this, token);
-                break;
-            }
-            case InsertionMode.AFTER_BODY:
-            case InsertionMode.IN_FRAMESET:
-            case InsertionMode.AFTER_FRAMESET:
-            case InsertionMode.AFTER_AFTER_BODY:
-            case InsertionMode.AFTER_AFTER_FRAMESET: {
-                stopParsing(this, token);
-                break;
-            }
-            default:
-            // Do nothing
-        }
-    }
-    onWhitespaceCharacter(token) {
-        if (this.skipNextNewLine) {
-            this.skipNextNewLine = false;
-            if (token.chars.charCodeAt(0) === unicode.CODE_POINTS.LINE_FEED) {
-                if (token.chars.length === 1) {
-                    return;
-                }
-                token.chars = token.chars.substr(1);
-            }
-        }
-        if (this.tokenizer.inForeignNode) {
-            this._insertCharacters(token);
+    end(chunk) {
+        var _a, _b;
+        if (this.ended) {
+            (_b = (_a = this.cbs).onerror) === null || _b === void 0 ? void 0 : _b.call(_a, new Error(".end() after done!"));
             return;
         }
-        switch (this.insertionMode) {
-            case InsertionMode.IN_HEAD:
-            case InsertionMode.IN_HEAD_NO_SCRIPT:
-            case InsertionMode.AFTER_HEAD:
-            case InsertionMode.TEXT:
-            case InsertionMode.IN_COLUMN_GROUP:
-            case InsertionMode.IN_SELECT:
-            case InsertionMode.IN_SELECT_IN_TABLE:
-            case InsertionMode.IN_FRAMESET:
-            case InsertionMode.AFTER_FRAMESET: {
-                this._insertCharacters(token);
-                break;
-            }
-            case InsertionMode.IN_BODY:
-            case InsertionMode.IN_CAPTION:
-            case InsertionMode.IN_CELL:
-            case InsertionMode.IN_TEMPLATE:
-            case InsertionMode.AFTER_BODY:
-            case InsertionMode.AFTER_AFTER_BODY:
-            case InsertionMode.AFTER_AFTER_FRAMESET: {
-                whitespaceCharacterInBody(this, token);
-                break;
-            }
-            case InsertionMode.IN_TABLE:
-            case InsertionMode.IN_TABLE_BODY:
-            case InsertionMode.IN_ROW: {
-                characterInTable(this, token);
-                break;
-            }
-            case InsertionMode.IN_TABLE_TEXT: {
-                whitespaceCharacterInTableText(this, token);
-                break;
-            }
-            default:
-            // Do nothing
+        if (chunk)
+            this.write(chunk);
+        this.ended = true;
+        this.tokenizer.end();
+    }
+    /**
+     * Pauses parsing. The parser won't emit events until `resume` is called.
+     */
+    pause() {
+        this.tokenizer.pause();
+    }
+    /**
+     * Resumes parsing after `pause` was called.
+     */
+    resume() {
+        this.tokenizer.resume();
+        while (this.tokenizer.running &&
+            this.writeIndex < this.buffers.length) {
+            this.tokenizer.write(this.buffers[this.writeIndex++]);
         }
+        if (this.ended)
+            this.tokenizer.end();
+    }
+    /**
+     * Alias of `write`, for backwards compatibility.
+     *
+     * @param chunk Chunk to parse.
+     * @deprecated
+     */
+    parseChunk(chunk) {
+        this.write(chunk);
+    }
+    /**
+     * Alias of `end`, for backwards compatibility.
+     *
+     * @param chunk Optional final chunk to parse.
+     * @deprecated
+     */
+    done(chunk) {
+        this.end(chunk);
     }
 }
 exports.Parser = Parser;
-//Adoption agency algorithm
-//(see: http://www.whatwg.org/specs/web-apps/current-work/multipage/tree-construction.html#adoptionAgency)
-//------------------------------------------------------------------
-//Steps 5-8 of the algorithm
-function aaObtainFormattingElementEntry(p, token) {
-    let formattingElementEntry = p.activeFormattingElements.getElementEntryInScopeWithTagName(token.tagName);
-    if (formattingElementEntry) {
-        if (!p.openElements.contains(formattingElementEntry.element)) {
-            p.activeFormattingElements.removeEntry(formattingElementEntry);
-            formattingElementEntry = null;
-        }
-        else if (!p.openElements.hasInScope(token.tagID)) {
-            formattingElementEntry = null;
-        }
-    }
-    else {
-        genericEndTagInBody(p, token);
-    }
-    return formattingElementEntry;
-}
-//Steps 9 and 10 of the algorithm
-function aaObtainFurthestBlock(p, formattingElementEntry) {
-    let furthestBlock = null;
-    let idx = p.openElements.stackTop;
-    for (; idx >= 0; idx--) {
-        const element = p.openElements.items[idx];
-        if (element === formattingElementEntry.element) {
-            break;
-        }
-        if (p._isSpecialElement(element, p.openElements.tagIDs[idx])) {
-            furthestBlock = element;
-        }
-    }
-    if (!furthestBlock) {
-        p.openElements.shortenToLength(idx < 0 ? 0 : idx);
-        p.activeFormattingElements.removeEntry(formattingElementEntry);
-    }
-    return furthestBlock;
-}
-//Step 13 of the algorithm
-function aaInnerLoop(p, furthestBlock, formattingElement) {
-    let lastElement = furthestBlock;
-    let nextElement = p.openElements.getCommonAncestor(furthestBlock);
-    for (let i = 0, element = nextElement; element !== formattingElement; i++, element = nextElement) {
-        //NOTE: store the next element for the next loop iteration (it may be deleted from the stack by step 9.5)
-        nextElement = p.openElements.getCommonAncestor(element);
-        const elementEntry = p.activeFormattingElements.getElementEntry(element);
-        const counterOverflow = elementEntry && i >= AA_INNER_LOOP_ITER;
-        const shouldRemoveFromOpenElements = !elementEntry || counterOverflow;
-        if (shouldRemoveFromOpenElements) {
-            if (counterOverflow) {
-                p.activeFormattingElements.removeEntry(elementEntry);
-            }
-            p.openElements.remove(element);
-        }
-        else {
-            element = aaRecreateElementFromEntry(p, elementEntry);
-            if (lastElement === furthestBlock) {
-                p.activeFormattingElements.bookmark = elementEntry;
-            }
-            p.treeAdapter.detachNode(lastElement);
-            p.treeAdapter.appendChild(element, lastElement);
-            lastElement = element;
-        }
-    }
-    return lastElement;
-}
-//Step 13.7 of the algorithm
-function aaRecreateElementFromEntry(p, elementEntry) {
-    const ns = p.treeAdapter.getNamespaceURI(elementEntry.element);
-    const newElement = p.treeAdapter.createElement(elementEntry.token.tagName, ns, elementEntry.token.attrs);
-    p.openElements.replace(elementEntry.element, newElement);
-    elementEntry.element = newElement;
-    return newElement;
-}
-//Step 14 of the algorithm
-function aaInsertLastNodeInCommonAncestor(p, commonAncestor, lastElement) {
-    const tn = p.treeAdapter.getTagName(commonAncestor);
-    const tid = (0, html_js_1.getTagID)(tn);
-    if (p._isElementCausesFosterParenting(tid)) {
-        p._fosterParentElement(lastElement);
-    }
-    else {
-        const ns = p.treeAdapter.getNamespaceURI(commonAncestor);
-        if (tid === html_js_1.TAG_ID.TEMPLATE && ns === html_js_1.NS.HTML) {
-            commonAncestor = p.treeAdapter.getTemplateContent(commonAncestor);
-        }
-        p.treeAdapter.appendChild(commonAncestor, lastElement);
-    }
-}
-//Steps 15-19 of the algorithm
-function aaReplaceFormattingElement(p, furthestBlock, formattingElementEntry) {
-    const ns = p.treeAdapter.getNamespaceURI(formattingElementEntry.element);
-    const { token } = formattingElementEntry;
-    const newElement = p.treeAdapter.createElement(token.tagName, ns, token.attrs);
-    p._adoptNodes(furthestBlock, newElement);
-    p.treeAdapter.appendChild(furthestBlock, newElement);
-    p.activeFormattingElements.insertElementAfterBookmark(newElement, token);
-    p.activeFormattingElements.removeEntry(formattingElementEntry);
-    p.openElements.remove(formattingElementEntry.element);
-    p.openElements.insertAfter(furthestBlock, newElement, token.tagID);
-}
-//Algorithm entry point
-function callAdoptionAgency(p, token) {
-    for (let i = 0; i < AA_OUTER_LOOP_ITER; i++) {
-        const formattingElementEntry = aaObtainFormattingElementEntry(p, token);
-        if (!formattingElementEntry) {
-            break;
-        }
-        const furthestBlock = aaObtainFurthestBlock(p, formattingElementEntry);
-        if (!furthestBlock) {
-            break;
-        }
-        p.activeFormattingElements.bookmark = formattingElementEntry;
-        const lastElement = aaInnerLoop(p, furthestBlock, formattingElementEntry.element);
-        const commonAncestor = p.openElements.getCommonAncestor(formattingElementEntry.element);
-        p.treeAdapter.detachNode(lastElement);
-        if (commonAncestor)
-            aaInsertLastNodeInCommonAncestor(p, commonAncestor, lastElement);
-        aaReplaceFormattingElement(p, furthestBlock, formattingElementEntry);
-    }
-}
-//Generic token handlers
-//------------------------------------------------------------------
-function appendComment(p, token) {
-    p._appendCommentNode(token, p.openElements.currentTmplContentOrNode);
-}
-function appendCommentToRootHtmlElement(p, token) {
-    p._appendCommentNode(token, p.openElements.items[0]);
-}
-function appendCommentToDocument(p, token) {
-    p._appendCommentNode(token, p.document);
-}
-function stopParsing(p, token) {
-    p.stopped = true;
-    // NOTE: Set end locations for elements that remain on the open element stack.
-    if (token.location) {
-        // NOTE: If we are not in a fragment, `html` and `body` will stay on the stack.
-        // This is a problem, as we might overwrite their end position here.
-        const target = p.fragmentContext ? 0 : 2;
-        for (let i = p.openElements.stackTop; i >= target; i--) {
-            p._setEndLocation(p.openElements.items[i], token);
-        }
-        // Handle `html` and `body`
-        if (!p.fragmentContext && p.openElements.stackTop >= 0) {
-            const htmlElement = p.openElements.items[0];
-            const htmlLocation = p.treeAdapter.getNodeSourceCodeLocation(htmlElement);
-            if (htmlLocation && !htmlLocation.endTag) {
-                p._setEndLocation(htmlElement, token);
-                if (p.openElements.stackTop >= 1) {
-                    const bodyElement = p.openElements.items[1];
-                    const bodyLocation = p.treeAdapter.getNodeSourceCodeLocation(bodyElement);
-                    if (bodyLocation && !bodyLocation.endTag) {
-                        p._setEndLocation(bodyElement, token);
-                    }
-                }
-            }
-        }
-    }
-}
-// The "initial" insertion mode
-//------------------------------------------------------------------
-function doctypeInInitialMode(p, token) {
-    p._setDocumentType(token);
-    const mode = token.forceQuirks ? html_js_1.DOCUMENT_MODE.QUIRKS : doctype.getDocumentMode(token);
-    if (!doctype.isConforming(token)) {
-        p._err(token, error_codes_js_1.ERR.nonConformingDoctype);
-    }
-    p.treeAdapter.setDocumentMode(p.document, mode);
-    p.insertionMode = InsertionMode.BEFORE_HTML;
-}
-function tokenInInitialMode(p, token) {
-    p._err(token, error_codes_js_1.ERR.missingDoctype, true);
-    p.treeAdapter.setDocumentMode(p.document, html_js_1.DOCUMENT_MODE.QUIRKS);
-    p.insertionMode = InsertionMode.BEFORE_HTML;
-    p._processToken(token);
-}
-// The "before html" insertion mode
-//------------------------------------------------------------------
-function startTagBeforeHtml(p, token) {
-    if (token.tagID === html_js_1.TAG_ID.HTML) {
-        p._insertElement(token, html_js_1.NS.HTML);
-        p.insertionMode = InsertionMode.BEFORE_HEAD;
-    }
-    else {
-        tokenBeforeHtml(p, token);
-    }
-}
-function endTagBeforeHtml(p, token) {
-    const tn = token.tagID;
-    if (tn === html_js_1.TAG_ID.HTML || tn === html_js_1.TAG_ID.HEAD || tn === html_js_1.TAG_ID.BODY || tn === html_js_1.TAG_ID.BR) {
-        tokenBeforeHtml(p, token);
-    }
-}
-function tokenBeforeHtml(p, token) {
-    p._insertFakeRootElement();
-    p.insertionMode = InsertionMode.BEFORE_HEAD;
-    p._processToken(token);
-}
-// The "before head" insertion mode
-//------------------------------------------------------------------
-function startTagBeforeHead(p, token) {
-    switch (token.tagID) {
-        case html_js_1.TAG_ID.HTML: {
-            startTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.HEAD: {
-            p._insertElement(token, html_js_1.NS.HTML);
-            p.headElement = p.openElements.current;
-            p.insertionMode = InsertionMode.IN_HEAD;
-            break;
-        }
-        default: {
-            tokenBeforeHead(p, token);
-        }
-    }
-}
-function endTagBeforeHead(p, token) {
-    const tn = token.tagID;
-    if (tn === html_js_1.TAG_ID.HEAD || tn === html_js_1.TAG_ID.BODY || tn === html_js_1.TAG_ID.HTML || tn === html_js_1.TAG_ID.BR) {
-        tokenBeforeHead(p, token);
-    }
-    else {
-        p._err(token, error_codes_js_1.ERR.endTagWithoutMatchingOpenElement);
-    }
-}
-function tokenBeforeHead(p, token) {
-    p._insertFakeElement(html_js_1.TAG_NAMES.HEAD, html_js_1.TAG_ID.HEAD);
-    p.headElement = p.openElements.current;
-    p.insertionMode = InsertionMode.IN_HEAD;
-    p._processToken(token);
-}
-// The "in head" insertion mode
-//------------------------------------------------------------------
-function startTagInHead(p, token) {
-    switch (token.tagID) {
-        case html_js_1.TAG_ID.HTML: {
-            startTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.BASE:
-        case html_js_1.TAG_ID.BASEFONT:
-        case html_js_1.TAG_ID.BGSOUND:
-        case html_js_1.TAG_ID.LINK:
-        case html_js_1.TAG_ID.META: {
-            p._appendElement(token, html_js_1.NS.HTML);
-            token.ackSelfClosing = true;
-            break;
-        }
-        case html_js_1.TAG_ID.TITLE: {
-            p._switchToTextParsing(token, index_js_1.TokenizerMode.RCDATA);
-            break;
-        }
-        case html_js_1.TAG_ID.NOSCRIPT: {
-            if (p.options.scriptingEnabled) {
-                p._switchToTextParsing(token, index_js_1.TokenizerMode.RAWTEXT);
-            }
-            else {
-                p._insertElement(token, html_js_1.NS.HTML);
-                p.insertionMode = InsertionMode.IN_HEAD_NO_SCRIPT;
-            }
-            break;
-        }
-        case html_js_1.TAG_ID.NOFRAMES:
-        case html_js_1.TAG_ID.STYLE: {
-            p._switchToTextParsing(token, index_js_1.TokenizerMode.RAWTEXT);
-            break;
-        }
-        case html_js_1.TAG_ID.SCRIPT: {
-            p._switchToTextParsing(token, index_js_1.TokenizerMode.SCRIPT_DATA);
-            break;
-        }
-        case html_js_1.TAG_ID.TEMPLATE: {
-            p._insertTemplate(token);
-            p.activeFormattingElements.insertMarker();
-            p.framesetOk = false;
-            p.insertionMode = InsertionMode.IN_TEMPLATE;
-            p.tmplInsertionModeStack.unshift(InsertionMode.IN_TEMPLATE);
-            break;
-        }
-        case html_js_1.TAG_ID.HEAD: {
-            p._err(token, error_codes_js_1.ERR.misplacedStartTagForHeadElement);
-            break;
-        }
-        default: {
-            tokenInHead(p, token);
-        }
-    }
-}
-function endTagInHead(p, token) {
-    switch (token.tagID) {
-        case html_js_1.TAG_ID.HEAD: {
-            p.openElements.pop();
-            p.insertionMode = InsertionMode.AFTER_HEAD;
-            break;
-        }
-        case html_js_1.TAG_ID.BODY:
-        case html_js_1.TAG_ID.BR:
-        case html_js_1.TAG_ID.HTML: {
-            tokenInHead(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.TEMPLATE: {
-            templateEndTagInHead(p, token);
-            break;
-        }
-        default: {
-            p._err(token, error_codes_js_1.ERR.endTagWithoutMatchingOpenElement);
-        }
-    }
-}
-function templateEndTagInHead(p, token) {
-    if (p.openElements.tmplCount > 0) {
-        p.openElements.generateImpliedEndTagsThoroughly();
-        if (p.openElements.currentTagId !== html_js_1.TAG_ID.TEMPLATE) {
-            p._err(token, error_codes_js_1.ERR.closingOfElementWithOpenChildElements);
-        }
-        p.openElements.popUntilTagNamePopped(html_js_1.TAG_ID.TEMPLATE);
-        p.activeFormattingElements.clearToLastMarker();
-        p.tmplInsertionModeStack.shift();
-        p._resetInsertionMode();
-    }
-    else {
-        p._err(token, error_codes_js_1.ERR.endTagWithoutMatchingOpenElement);
-    }
-}
-function tokenInHead(p, token) {
-    p.openElements.pop();
-    p.insertionMode = InsertionMode.AFTER_HEAD;
-    p._processToken(token);
-}
-// The "in head no script" insertion mode
-//------------------------------------------------------------------
-function startTagInHeadNoScript(p, token) {
-    switch (token.tagID) {
-        case html_js_1.TAG_ID.HTML: {
-            startTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.BASEFONT:
-        case html_js_1.TAG_ID.BGSOUND:
-        case html_js_1.TAG_ID.HEAD:
-        case html_js_1.TAG_ID.LINK:
-        case html_js_1.TAG_ID.META:
-        case html_js_1.TAG_ID.NOFRAMES:
-        case html_js_1.TAG_ID.STYLE: {
-            startTagInHead(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.NOSCRIPT: {
-            p._err(token, error_codes_js_1.ERR.nestedNoscriptInHead);
-            break;
-        }
-        default: {
-            tokenInHeadNoScript(p, token);
-        }
-    }
-}
-function endTagInHeadNoScript(p, token) {
-    switch (token.tagID) {
-        case html_js_1.TAG_ID.NOSCRIPT: {
-            p.openElements.pop();
-            p.insertionMode = InsertionMode.IN_HEAD;
-            break;
-        }
-        case html_js_1.TAG_ID.BR: {
-            tokenInHeadNoScript(p, token);
-            break;
-        }
-        default: {
-            p._err(token, error_codes_js_1.ERR.endTagWithoutMatchingOpenElement);
-        }
-    }
-}
-function tokenInHeadNoScript(p, token) {
-    const errCode = token.type === token_js_1.TokenType.EOF ? error_codes_js_1.ERR.openElementsLeftAfterEof : error_codes_js_1.ERR.disallowedContentInNoscriptInHead;
-    p._err(token, errCode);
-    p.openElements.pop();
-    p.insertionMode = InsertionMode.IN_HEAD;
-    p._processToken(token);
-}
-// The "after head" insertion mode
-//------------------------------------------------------------------
-function startTagAfterHead(p, token) {
-    switch (token.tagID) {
-        case html_js_1.TAG_ID.HTML: {
-            startTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.BODY: {
-            p._insertElement(token, html_js_1.NS.HTML);
-            p.framesetOk = false;
-            p.insertionMode = InsertionMode.IN_BODY;
-            break;
-        }
-        case html_js_1.TAG_ID.FRAMESET: {
-            p._insertElement(token, html_js_1.NS.HTML);
-            p.insertionMode = InsertionMode.IN_FRAMESET;
-            break;
-        }
-        case html_js_1.TAG_ID.BASE:
-        case html_js_1.TAG_ID.BASEFONT:
-        case html_js_1.TAG_ID.BGSOUND:
-        case html_js_1.TAG_ID.LINK:
-        case html_js_1.TAG_ID.META:
-        case html_js_1.TAG_ID.NOFRAMES:
-        case html_js_1.TAG_ID.SCRIPT:
-        case html_js_1.TAG_ID.STYLE:
-        case html_js_1.TAG_ID.TEMPLATE:
-        case html_js_1.TAG_ID.TITLE: {
-            p._err(token, error_codes_js_1.ERR.abandonedHeadElementChild);
-            p.openElements.push(p.headElement, html_js_1.TAG_ID.HEAD);
-            startTagInHead(p, token);
-            p.openElements.remove(p.headElement);
-            break;
-        }
-        case html_js_1.TAG_ID.HEAD: {
-            p._err(token, error_codes_js_1.ERR.misplacedStartTagForHeadElement);
-            break;
-        }
-        default: {
-            tokenAfterHead(p, token);
-        }
-    }
-}
-function endTagAfterHead(p, token) {
-    switch (token.tagID) {
-        case html_js_1.TAG_ID.BODY:
-        case html_js_1.TAG_ID.HTML:
-        case html_js_1.TAG_ID.BR: {
-            tokenAfterHead(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.TEMPLATE: {
-            templateEndTagInHead(p, token);
-            break;
-        }
-        default: {
-            p._err(token, error_codes_js_1.ERR.endTagWithoutMatchingOpenElement);
-        }
-    }
-}
-function tokenAfterHead(p, token) {
-    p._insertFakeElement(html_js_1.TAG_NAMES.BODY, html_js_1.TAG_ID.BODY);
-    p.insertionMode = InsertionMode.IN_BODY;
-    modeInBody(p, token);
-}
-// The "in body" insertion mode
-//------------------------------------------------------------------
-function modeInBody(p, token) {
-    switch (token.type) {
-        case token_js_1.TokenType.CHARACTER: {
-            characterInBody(p, token);
-            break;
-        }
-        case token_js_1.TokenType.WHITESPACE_CHARACTER: {
-            whitespaceCharacterInBody(p, token);
-            break;
-        }
-        case token_js_1.TokenType.COMMENT: {
-            appendComment(p, token);
-            break;
-        }
-        case token_js_1.TokenType.START_TAG: {
-            startTagInBody(p, token);
-            break;
-        }
-        case token_js_1.TokenType.END_TAG: {
-            endTagInBody(p, token);
-            break;
-        }
-        case token_js_1.TokenType.EOF: {
-            eofInBody(p, token);
-            break;
-        }
-        default:
-        // Do nothing
-    }
-}
-function whitespaceCharacterInBody(p, token) {
-    p._reconstructActiveFormattingElements();
-    p._insertCharacters(token);
-}
-function characterInBody(p, token) {
-    p._reconstructActiveFormattingElements();
-    p._insertCharacters(token);
-    p.framesetOk = false;
-}
-function htmlStartTagInBody(p, token) {
-    if (p.openElements.tmplCount === 0) {
-        p.treeAdapter.adoptAttributes(p.openElements.items[0], token.attrs);
-    }
-}
-function bodyStartTagInBody(p, token) {
-    const bodyElement = p.openElements.tryPeekProperlyNestedBodyElement();
-    if (bodyElement && p.openElements.tmplCount === 0) {
-        p.framesetOk = false;
-        p.treeAdapter.adoptAttributes(bodyElement, token.attrs);
-    }
-}
-function framesetStartTagInBody(p, token) {
-    const bodyElement = p.openElements.tryPeekProperlyNestedBodyElement();
-    if (p.framesetOk && bodyElement) {
-        p.treeAdapter.detachNode(bodyElement);
-        p.openElements.popAllUpToHtmlElement();
-        p._insertElement(token, html_js_1.NS.HTML);
-        p.insertionMode = InsertionMode.IN_FRAMESET;
-    }
-}
-function addressStartTagInBody(p, token) {
-    if (p.openElements.hasInButtonScope(html_js_1.TAG_ID.P)) {
-        p._closePElement();
-    }
-    p._insertElement(token, html_js_1.NS.HTML);
-}
-function numberedHeaderStartTagInBody(p, token) {
-    if (p.openElements.hasInButtonScope(html_js_1.TAG_ID.P)) {
-        p._closePElement();
-    }
-    if ((0, html_js_1.isNumberedHeader)(p.openElements.currentTagId)) {
-        p.openElements.pop();
-    }
-    p._insertElement(token, html_js_1.NS.HTML);
-}
-function preStartTagInBody(p, token) {
-    if (p.openElements.hasInButtonScope(html_js_1.TAG_ID.P)) {
-        p._closePElement();
-    }
-    p._insertElement(token, html_js_1.NS.HTML);
-    //NOTE: If the next token is a U+000A LINE FEED (LF) character token, then ignore that token and move
-    //on to the next one. (Newlines at the start of pre blocks are ignored as an authoring convenience.)
-    p.skipNextNewLine = true;
-    p.framesetOk = false;
-}
-function formStartTagInBody(p, token) {
-    const inTemplate = p.openElements.tmplCount > 0;
-    if (!p.formElement || inTemplate) {
-        if (p.openElements.hasInButtonScope(html_js_1.TAG_ID.P)) {
-            p._closePElement();
-        }
-        p._insertElement(token, html_js_1.NS.HTML);
-        if (!inTemplate) {
-            p.formElement = p.openElements.current;
-        }
-    }
-}
-function listItemStartTagInBody(p, token) {
-    p.framesetOk = false;
-    const tn = token.tagID;
-    for (let i = p.openElements.stackTop; i >= 0; i--) {
-        const elementId = p.openElements.tagIDs[i];
-        if ((tn === html_js_1.TAG_ID.LI && elementId === html_js_1.TAG_ID.LI) ||
-            ((tn === html_js_1.TAG_ID.DD || tn === html_js_1.TAG_ID.DT) && (elementId === html_js_1.TAG_ID.DD || elementId === html_js_1.TAG_ID.DT))) {
-            p.openElements.generateImpliedEndTagsWithExclusion(elementId);
-            p.openElements.popUntilTagNamePopped(elementId);
-            break;
-        }
-        if (elementId !== html_js_1.TAG_ID.ADDRESS &&
-            elementId !== html_js_1.TAG_ID.DIV &&
-            elementId !== html_js_1.TAG_ID.P &&
-            p._isSpecialElement(p.openElements.items[i], elementId)) {
-            break;
-        }
-    }
-    if (p.openElements.hasInButtonScope(html_js_1.TAG_ID.P)) {
-        p._closePElement();
-    }
-    p._insertElement(token, html_js_1.NS.HTML);
-}
-function plaintextStartTagInBody(p, token) {
-    if (p.openElements.hasInButtonScope(html_js_1.TAG_ID.P)) {
-        p._closePElement();
-    }
-    p._insertElement(token, html_js_1.NS.HTML);
-    p.tokenizer.state = index_js_1.TokenizerMode.PLAINTEXT;
-}
-function buttonStartTagInBody(p, token) {
-    if (p.openElements.hasInScope(html_js_1.TAG_ID.BUTTON)) {
-        p.openElements.generateImpliedEndTags();
-        p.openElements.popUntilTagNamePopped(html_js_1.TAG_ID.BUTTON);
-    }
-    p._reconstructActiveFormattingElements();
-    p._insertElement(token, html_js_1.NS.HTML);
-    p.framesetOk = false;
-}
-function aStartTagInBody(p, token) {
-    const activeElementEntry = p.activeFormattingElements.getElementEntryInScopeWithTagName(html_js_1.TAG_NAMES.A);
-    if (activeElementEntry) {
-        callAdoptionAgency(p, token);
-        p.openElements.remove(activeElementEntry.element);
-        p.activeFormattingElements.removeEntry(activeElementEntry);
-    }
-    p._reconstructActiveFormattingElements();
-    p._insertElement(token, html_js_1.NS.HTML);
-    p.activeFormattingElements.pushElement(p.openElements.current, token);
-}
-function bStartTagInBody(p, token) {
-    p._reconstructActiveFormattingElements();
-    p._insertElement(token, html_js_1.NS.HTML);
-    p.activeFormattingElements.pushElement(p.openElements.current, token);
-}
-function nobrStartTagInBody(p, token) {
-    p._reconstructActiveFormattingElements();
-    if (p.openElements.hasInScope(html_js_1.TAG_ID.NOBR)) {
-        callAdoptionAgency(p, token);
-        p._reconstructActiveFormattingElements();
-    }
-    p._insertElement(token, html_js_1.NS.HTML);
-    p.activeFormattingElements.pushElement(p.openElements.current, token);
-}
-function appletStartTagInBody(p, token) {
-    p._reconstructActiveFormattingElements();
-    p._insertElement(token, html_js_1.NS.HTML);
-    p.activeFormattingElements.insertMarker();
-    p.framesetOk = false;
-}
-function tableStartTagInBody(p, token) {
-    if (p.treeAdapter.getDocumentMode(p.document) !== html_js_1.DOCUMENT_MODE.QUIRKS && p.openElements.hasInButtonScope(html_js_1.TAG_ID.P)) {
-        p._closePElement();
-    }
-    p._insertElement(token, html_js_1.NS.HTML);
-    p.framesetOk = false;
-    p.insertionMode = InsertionMode.IN_TABLE;
-}
-function areaStartTagInBody(p, token) {
-    p._reconstructActiveFormattingElements();
-    p._appendElement(token, html_js_1.NS.HTML);
-    p.framesetOk = false;
-    token.ackSelfClosing = true;
-}
-function isHiddenInput(token) {
-    const inputType = (0, token_js_1.getTokenAttr)(token, html_js_1.ATTRS.TYPE);
-    return inputType != null && inputType.toLowerCase() === HIDDEN_INPUT_TYPE;
-}
-function inputStartTagInBody(p, token) {
-    p._reconstructActiveFormattingElements();
-    p._appendElement(token, html_js_1.NS.HTML);
-    if (!isHiddenInput(token)) {
-        p.framesetOk = false;
-    }
-    token.ackSelfClosing = true;
-}
-function paramStartTagInBody(p, token) {
-    p._appendElement(token, html_js_1.NS.HTML);
-    token.ackSelfClosing = true;
-}
-function hrStartTagInBody(p, token) {
-    if (p.openElements.hasInButtonScope(html_js_1.TAG_ID.P)) {
-        p._closePElement();
-    }
-    p._appendElement(token, html_js_1.NS.HTML);
-    p.framesetOk = false;
-    token.ackSelfClosing = true;
-}
-function imageStartTagInBody(p, token) {
-    token.tagName = html_js_1.TAG_NAMES.IMG;
-    token.tagID = html_js_1.TAG_ID.IMG;
-    areaStartTagInBody(p, token);
-}
-function textareaStartTagInBody(p, token) {
-    p._insertElement(token, html_js_1.NS.HTML);
-    //NOTE: If the next token is a U+000A LINE FEED (LF) character token, then ignore that token and move
-    //on to the next one. (Newlines at the start of textarea elements are ignored as an authoring convenience.)
-    p.skipNextNewLine = true;
-    p.tokenizer.state = index_js_1.TokenizerMode.RCDATA;
-    p.originalInsertionMode = p.insertionMode;
-    p.framesetOk = false;
-    p.insertionMode = InsertionMode.TEXT;
-}
-function xmpStartTagInBody(p, token) {
-    if (p.openElements.hasInButtonScope(html_js_1.TAG_ID.P)) {
-        p._closePElement();
-    }
-    p._reconstructActiveFormattingElements();
-    p.framesetOk = false;
-    p._switchToTextParsing(token, index_js_1.TokenizerMode.RAWTEXT);
-}
-function iframeStartTagInBody(p, token) {
-    p.framesetOk = false;
-    p._switchToTextParsing(token, index_js_1.TokenizerMode.RAWTEXT);
-}
-//NOTE: here we assume that we always act as an user agent with enabled plugins, so we parse
-//<noembed> as rawtext.
-function noembedStartTagInBody(p, token) {
-    p._switchToTextParsing(token, index_js_1.TokenizerMode.RAWTEXT);
-}
-function selectStartTagInBody(p, token) {
-    p._reconstructActiveFormattingElements();
-    p._insertElement(token, html_js_1.NS.HTML);
-    p.framesetOk = false;
-    p.insertionMode =
-        p.insertionMode === InsertionMode.IN_TABLE ||
-            p.insertionMode === InsertionMode.IN_CAPTION ||
-            p.insertionMode === InsertionMode.IN_TABLE_BODY ||
-            p.insertionMode === InsertionMode.IN_ROW ||
-            p.insertionMode === InsertionMode.IN_CELL
-            ? InsertionMode.IN_SELECT_IN_TABLE
-            : InsertionMode.IN_SELECT;
-}
-function optgroupStartTagInBody(p, token) {
-    if (p.openElements.currentTagId === html_js_1.TAG_ID.OPTION) {
-        p.openElements.pop();
-    }
-    p._reconstructActiveFormattingElements();
-    p._insertElement(token, html_js_1.NS.HTML);
-}
-function rbStartTagInBody(p, token) {
-    if (p.openElements.hasInScope(html_js_1.TAG_ID.RUBY)) {
-        p.openElements.generateImpliedEndTags();
-    }
-    p._insertElement(token, html_js_1.NS.HTML);
-}
-function rtStartTagInBody(p, token) {
-    if (p.openElements.hasInScope(html_js_1.TAG_ID.RUBY)) {
-        p.openElements.generateImpliedEndTagsWithExclusion(html_js_1.TAG_ID.RTC);
-    }
-    p._insertElement(token, html_js_1.NS.HTML);
-}
-function mathStartTagInBody(p, token) {
-    p._reconstructActiveFormattingElements();
-    foreignContent.adjustTokenMathMLAttrs(token);
-    foreignContent.adjustTokenXMLAttrs(token);
-    if (token.selfClosing) {
-        p._appendElement(token, html_js_1.NS.MATHML);
-    }
-    else {
-        p._insertElement(token, html_js_1.NS.MATHML);
-    }
-    token.ackSelfClosing = true;
-}
-function svgStartTagInBody(p, token) {
-    p._reconstructActiveFormattingElements();
-    foreignContent.adjustTokenSVGAttrs(token);
-    foreignContent.adjustTokenXMLAttrs(token);
-    if (token.selfClosing) {
-        p._appendElement(token, html_js_1.NS.SVG);
-    }
-    else {
-        p._insertElement(token, html_js_1.NS.SVG);
-    }
-    token.ackSelfClosing = true;
-}
-function genericStartTagInBody(p, token) {
-    p._reconstructActiveFormattingElements();
-    p._insertElement(token, html_js_1.NS.HTML);
-}
-function startTagInBody(p, token) {
-    switch (token.tagID) {
-        case html_js_1.TAG_ID.I:
-        case html_js_1.TAG_ID.S:
-        case html_js_1.TAG_ID.B:
-        case html_js_1.TAG_ID.U:
-        case html_js_1.TAG_ID.EM:
-        case html_js_1.TAG_ID.TT:
-        case html_js_1.TAG_ID.BIG:
-        case html_js_1.TAG_ID.CODE:
-        case html_js_1.TAG_ID.FONT:
-        case html_js_1.TAG_ID.SMALL:
-        case html_js_1.TAG_ID.STRIKE:
-        case html_js_1.TAG_ID.STRONG: {
-            bStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.A: {
-            aStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.H1:
-        case html_js_1.TAG_ID.H2:
-        case html_js_1.TAG_ID.H3:
-        case html_js_1.TAG_ID.H4:
-        case html_js_1.TAG_ID.H5:
-        case html_js_1.TAG_ID.H6: {
-            numberedHeaderStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.P:
-        case html_js_1.TAG_ID.DL:
-        case html_js_1.TAG_ID.OL:
-        case html_js_1.TAG_ID.UL:
-        case html_js_1.TAG_ID.DIV:
-        case html_js_1.TAG_ID.DIR:
-        case html_js_1.TAG_ID.NAV:
-        case html_js_1.TAG_ID.MAIN:
-        case html_js_1.TAG_ID.MENU:
-        case html_js_1.TAG_ID.ASIDE:
-        case html_js_1.TAG_ID.CENTER:
-        case html_js_1.TAG_ID.FIGURE:
-        case html_js_1.TAG_ID.FOOTER:
-        case html_js_1.TAG_ID.HEADER:
-        case html_js_1.TAG_ID.HGROUP:
-        case html_js_1.TAG_ID.DIALOG:
-        case html_js_1.TAG_ID.DETAILS:
-        case html_js_1.TAG_ID.ADDRESS:
-        case html_js_1.TAG_ID.ARTICLE:
-        case html_js_1.TAG_ID.SECTION:
-        case html_js_1.TAG_ID.SUMMARY:
-        case html_js_1.TAG_ID.FIELDSET:
-        case html_js_1.TAG_ID.BLOCKQUOTE:
-        case html_js_1.TAG_ID.FIGCAPTION: {
-            addressStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.LI:
-        case html_js_1.TAG_ID.DD:
-        case html_js_1.TAG_ID.DT: {
-            listItemStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.BR:
-        case html_js_1.TAG_ID.IMG:
-        case html_js_1.TAG_ID.WBR:
-        case html_js_1.TAG_ID.AREA:
-        case html_js_1.TAG_ID.EMBED:
-        case html_js_1.TAG_ID.KEYGEN: {
-            areaStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.HR: {
-            hrStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.RB:
-        case html_js_1.TAG_ID.RTC: {
-            rbStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.RT:
-        case html_js_1.TAG_ID.RP: {
-            rtStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.PRE:
-        case html_js_1.TAG_ID.LISTING: {
-            preStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.XMP: {
-            xmpStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.SVG: {
-            svgStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.HTML: {
-            htmlStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.BASE:
-        case html_js_1.TAG_ID.LINK:
-        case html_js_1.TAG_ID.META:
-        case html_js_1.TAG_ID.STYLE:
-        case html_js_1.TAG_ID.TITLE:
-        case html_js_1.TAG_ID.SCRIPT:
-        case html_js_1.TAG_ID.BGSOUND:
-        case html_js_1.TAG_ID.BASEFONT:
-        case html_js_1.TAG_ID.TEMPLATE: {
-            startTagInHead(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.BODY: {
-            bodyStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.FORM: {
-            formStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.NOBR: {
-            nobrStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.MATH: {
-            mathStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.TABLE: {
-            tableStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.INPUT: {
-            inputStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.PARAM:
-        case html_js_1.TAG_ID.TRACK:
-        case html_js_1.TAG_ID.SOURCE: {
-            paramStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.IMAGE: {
-            imageStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.BUTTON: {
-            buttonStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.APPLET:
-        case html_js_1.TAG_ID.OBJECT:
-        case html_js_1.TAG_ID.MARQUEE: {
-            appletStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.IFRAME: {
-            iframeStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.SELECT: {
-            selectStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.OPTION:
-        case html_js_1.TAG_ID.OPTGROUP: {
-            optgroupStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.NOEMBED: {
-            noembedStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.FRAMESET: {
-            framesetStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.TEXTAREA: {
-            textareaStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.NOSCRIPT: {
-            if (p.options.scriptingEnabled) {
-                noembedStartTagInBody(p, token);
-            }
-            else {
-                genericStartTagInBody(p, token);
-            }
-            break;
-        }
-        case html_js_1.TAG_ID.PLAINTEXT: {
-            plaintextStartTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.COL:
-        case html_js_1.TAG_ID.TH:
-        case html_js_1.TAG_ID.TD:
-        case html_js_1.TAG_ID.TR:
-        case html_js_1.TAG_ID.HEAD:
-        case html_js_1.TAG_ID.FRAME:
-        case html_js_1.TAG_ID.TBODY:
-        case html_js_1.TAG_ID.TFOOT:
-        case html_js_1.TAG_ID.THEAD:
-        case html_js_1.TAG_ID.CAPTION:
-        case html_js_1.TAG_ID.COLGROUP: {
-            // Ignore token
-            break;
-        }
-        default: {
-            genericStartTagInBody(p, token);
-        }
-    }
-}
-function bodyEndTagInBody(p, token) {
-    if (p.openElements.hasInScope(html_js_1.TAG_ID.BODY)) {
-        p.insertionMode = InsertionMode.AFTER_BODY;
-        //NOTE: <body> is never popped from the stack, so we need to updated
-        //the end location explicitly.
-        if (p.options.sourceCodeLocationInfo) {
-            const bodyElement = p.openElements.tryPeekProperlyNestedBodyElement();
-            if (bodyElement) {
-                p._setEndLocation(bodyElement, token);
-            }
-        }
-    }
-}
-function htmlEndTagInBody(p, token) {
-    if (p.openElements.hasInScope(html_js_1.TAG_ID.BODY)) {
-        p.insertionMode = InsertionMode.AFTER_BODY;
-        endTagAfterBody(p, token);
-    }
-}
-function addressEndTagInBody(p, token) {
-    const tn = token.tagID;
-    if (p.openElements.hasInScope(tn)) {
-        p.openElements.generateImpliedEndTags();
-        p.openElements.popUntilTagNamePopped(tn);
-    }
-}
-function formEndTagInBody(p) {
-    const inTemplate = p.openElements.tmplCount > 0;
-    const { formElement } = p;
-    if (!inTemplate) {
-        p.formElement = null;
-    }
-    if ((formElement || inTemplate) && p.openElements.hasInScope(html_js_1.TAG_ID.FORM)) {
-        p.openElements.generateImpliedEndTags();
-        if (inTemplate) {
-            p.openElements.popUntilTagNamePopped(html_js_1.TAG_ID.FORM);
-        }
-        else if (formElement) {
-            p.openElements.remove(formElement);
-        }
-    }
-}
-function pEndTagInBody(p) {
-    if (!p.openElements.hasInButtonScope(html_js_1.TAG_ID.P)) {
-        p._insertFakeElement(html_js_1.TAG_NAMES.P, html_js_1.TAG_ID.P);
-    }
-    p._closePElement();
-}
-function liEndTagInBody(p) {
-    if (p.openElements.hasInListItemScope(html_js_1.TAG_ID.LI)) {
-        p.openElements.generateImpliedEndTagsWithExclusion(html_js_1.TAG_ID.LI);
-        p.openElements.popUntilTagNamePopped(html_js_1.TAG_ID.LI);
-    }
-}
-function ddEndTagInBody(p, token) {
-    const tn = token.tagID;
-    if (p.openElements.hasInScope(tn)) {
-        p.openElements.generateImpliedEndTagsWithExclusion(tn);
-        p.openElements.popUntilTagNamePopped(tn);
-    }
-}
-function numberedHeaderEndTagInBody(p) {
-    if (p.openElements.hasNumberedHeaderInScope()) {
-        p.openElements.generateImpliedEndTags();
-        p.openElements.popUntilNumberedHeaderPopped();
-    }
-}
-function appletEndTagInBody(p, token) {
-    const tn = token.tagID;
-    if (p.openElements.hasInScope(tn)) {
-        p.openElements.generateImpliedEndTags();
-        p.openElements.popUntilTagNamePopped(tn);
-        p.activeFormattingElements.clearToLastMarker();
-    }
-}
-function brEndTagInBody(p) {
-    p._reconstructActiveFormattingElements();
-    p._insertFakeElement(html_js_1.TAG_NAMES.BR, html_js_1.TAG_ID.BR);
-    p.openElements.pop();
-    p.framesetOk = false;
-}
-function genericEndTagInBody(p, token) {
-    const tn = token.tagName;
-    const tid = token.tagID;
-    for (let i = p.openElements.stackTop; i > 0; i--) {
-        const element = p.openElements.items[i];
-        const elementId = p.openElements.tagIDs[i];
-        // Compare the tag name here, as the tag might not be a known tag with an ID.
-        if (tid === elementId && (tid !== html_js_1.TAG_ID.UNKNOWN || p.treeAdapter.getTagName(element) === tn)) {
-            p.openElements.generateImpliedEndTagsWithExclusion(tid);
-            if (p.openElements.stackTop >= i)
-                p.openElements.shortenToLength(i);
-            break;
-        }
-        if (p._isSpecialElement(element, elementId)) {
-            break;
-        }
-    }
-}
-function endTagInBody(p, token) {
-    switch (token.tagID) {
-        case html_js_1.TAG_ID.A:
-        case html_js_1.TAG_ID.B:
-        case html_js_1.TAG_ID.I:
-        case html_js_1.TAG_ID.S:
-        case html_js_1.TAG_ID.U:
-        case html_js_1.TAG_ID.EM:
-        case html_js_1.TAG_ID.TT:
-        case html_js_1.TAG_ID.BIG:
-        case html_js_1.TAG_ID.CODE:
-        case html_js_1.TAG_ID.FONT:
-        case html_js_1.TAG_ID.NOBR:
-        case html_js_1.TAG_ID.SMALL:
-        case html_js_1.TAG_ID.STRIKE:
-        case html_js_1.TAG_ID.STRONG: {
-            callAdoptionAgency(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.P: {
-            pEndTagInBody(p);
-            break;
-        }
-        case html_js_1.TAG_ID.DL:
-        case html_js_1.TAG_ID.UL:
-        case html_js_1.TAG_ID.OL:
-        case html_js_1.TAG_ID.DIR:
-        case html_js_1.TAG_ID.DIV:
-        case html_js_1.TAG_ID.NAV:
-        case html_js_1.TAG_ID.PRE:
-        case html_js_1.TAG_ID.MAIN:
-        case html_js_1.TAG_ID.MENU:
-        case html_js_1.TAG_ID.ASIDE:
-        case html_js_1.TAG_ID.BUTTON:
-        case html_js_1.TAG_ID.CENTER:
-        case html_js_1.TAG_ID.FIGURE:
-        case html_js_1.TAG_ID.FOOTER:
-        case html_js_1.TAG_ID.HEADER:
-        case html_js_1.TAG_ID.HGROUP:
-        case html_js_1.TAG_ID.DIALOG:
-        case html_js_1.TAG_ID.ADDRESS:
-        case html_js_1.TAG_ID.ARTICLE:
-        case html_js_1.TAG_ID.DETAILS:
-        case html_js_1.TAG_ID.SECTION:
-        case html_js_1.TAG_ID.SUMMARY:
-        case html_js_1.TAG_ID.LISTING:
-        case html_js_1.TAG_ID.FIELDSET:
-        case html_js_1.TAG_ID.BLOCKQUOTE:
-        case html_js_1.TAG_ID.FIGCAPTION: {
-            addressEndTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.LI: {
-            liEndTagInBody(p);
-            break;
-        }
-        case html_js_1.TAG_ID.DD:
-        case html_js_1.TAG_ID.DT: {
-            ddEndTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.H1:
-        case html_js_1.TAG_ID.H2:
-        case html_js_1.TAG_ID.H3:
-        case html_js_1.TAG_ID.H4:
-        case html_js_1.TAG_ID.H5:
-        case html_js_1.TAG_ID.H6: {
-            numberedHeaderEndTagInBody(p);
-            break;
-        }
-        case html_js_1.TAG_ID.BR: {
-            brEndTagInBody(p);
-            break;
-        }
-        case html_js_1.TAG_ID.BODY: {
-            bodyEndTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.HTML: {
-            htmlEndTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.FORM: {
-            formEndTagInBody(p);
-            break;
-        }
-        case html_js_1.TAG_ID.APPLET:
-        case html_js_1.TAG_ID.OBJECT:
-        case html_js_1.TAG_ID.MARQUEE: {
-            appletEndTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.TEMPLATE: {
-            templateEndTagInHead(p, token);
-            break;
-        }
-        default: {
-            genericEndTagInBody(p, token);
-        }
-    }
-}
-function eofInBody(p, token) {
-    if (p.tmplInsertionModeStack.length > 0) {
-        eofInTemplate(p, token);
-    }
-    else {
-        stopParsing(p, token);
-    }
-}
-// The "text" insertion mode
-//------------------------------------------------------------------
-function endTagInText(p, token) {
-    var _a;
-    if (token.tagID === html_js_1.TAG_ID.SCRIPT) {
-        (_a = p.scriptHandler) === null || _a === void 0 ? void 0 : _a.call(p, p.openElements.current);
-    }
-    p.openElements.pop();
-    p.insertionMode = p.originalInsertionMode;
-}
-function eofInText(p, token) {
-    p._err(token, error_codes_js_1.ERR.eofInElementThatCanContainOnlyText);
-    p.openElements.pop();
-    p.insertionMode = p.originalInsertionMode;
-    p.onEof(token);
-}
-// The "in table" insertion mode
-//------------------------------------------------------------------
-function characterInTable(p, token) {
-    if (TABLE_STRUCTURE_TAGS.has(p.openElements.currentTagId)) {
-        p.pendingCharacterTokens.length = 0;
-        p.hasNonWhitespacePendingCharacterToken = false;
-        p.originalInsertionMode = p.insertionMode;
-        p.insertionMode = InsertionMode.IN_TABLE_TEXT;
-        switch (token.type) {
-            case token_js_1.TokenType.CHARACTER: {
-                characterInTableText(p, token);
-                break;
-            }
-            case token_js_1.TokenType.WHITESPACE_CHARACTER: {
-                whitespaceCharacterInTableText(p, token);
-                break;
-            }
-            // Ignore null
-        }
-    }
-    else {
-        tokenInTable(p, token);
-    }
-}
-function captionStartTagInTable(p, token) {
-    p.openElements.clearBackToTableContext();
-    p.activeFormattingElements.insertMarker();
-    p._insertElement(token, html_js_1.NS.HTML);
-    p.insertionMode = InsertionMode.IN_CAPTION;
-}
-function colgroupStartTagInTable(p, token) {
-    p.openElements.clearBackToTableContext();
-    p._insertElement(token, html_js_1.NS.HTML);
-    p.insertionMode = InsertionMode.IN_COLUMN_GROUP;
-}
-function colStartTagInTable(p, token) {
-    p.openElements.clearBackToTableContext();
-    p._insertFakeElement(html_js_1.TAG_NAMES.COLGROUP, html_js_1.TAG_ID.COLGROUP);
-    p.insertionMode = InsertionMode.IN_COLUMN_GROUP;
-    startTagInColumnGroup(p, token);
-}
-function tbodyStartTagInTable(p, token) {
-    p.openElements.clearBackToTableContext();
-    p._insertElement(token, html_js_1.NS.HTML);
-    p.insertionMode = InsertionMode.IN_TABLE_BODY;
-}
-function tdStartTagInTable(p, token) {
-    p.openElements.clearBackToTableContext();
-    p._insertFakeElement(html_js_1.TAG_NAMES.TBODY, html_js_1.TAG_ID.TBODY);
-    p.insertionMode = InsertionMode.IN_TABLE_BODY;
-    startTagInTableBody(p, token);
-}
-function tableStartTagInTable(p, token) {
-    if (p.openElements.hasInTableScope(html_js_1.TAG_ID.TABLE)) {
-        p.openElements.popUntilTagNamePopped(html_js_1.TAG_ID.TABLE);
-        p._resetInsertionMode();
-        p._processStartTag(token);
-    }
-}
-function inputStartTagInTable(p, token) {
-    if (isHiddenInput(token)) {
-        p._appendElement(token, html_js_1.NS.HTML);
-    }
-    else {
-        tokenInTable(p, token);
-    }
-    token.ackSelfClosing = true;
-}
-function formStartTagInTable(p, token) {
-    if (!p.formElement && p.openElements.tmplCount === 0) {
-        p._insertElement(token, html_js_1.NS.HTML);
-        p.formElement = p.openElements.current;
-        p.openElements.pop();
-    }
-}
-function startTagInTable(p, token) {
-    switch (token.tagID) {
-        case html_js_1.TAG_ID.TD:
-        case html_js_1.TAG_ID.TH:
-        case html_js_1.TAG_ID.TR: {
-            tdStartTagInTable(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.STYLE:
-        case html_js_1.TAG_ID.SCRIPT:
-        case html_js_1.TAG_ID.TEMPLATE: {
-            startTagInHead(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.COL: {
-            colStartTagInTable(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.FORM: {
-            formStartTagInTable(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.TABLE: {
-            tableStartTagInTable(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.TBODY:
-        case html_js_1.TAG_ID.TFOOT:
-        case html_js_1.TAG_ID.THEAD: {
-            tbodyStartTagInTable(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.INPUT: {
-            inputStartTagInTable(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.CAPTION: {
-            captionStartTagInTable(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.COLGROUP: {
-            colgroupStartTagInTable(p, token);
-            break;
-        }
-        default: {
-            tokenInTable(p, token);
-        }
-    }
-}
-function endTagInTable(p, token) {
-    switch (token.tagID) {
-        case html_js_1.TAG_ID.TABLE: {
-            if (p.openElements.hasInTableScope(html_js_1.TAG_ID.TABLE)) {
-                p.openElements.popUntilTagNamePopped(html_js_1.TAG_ID.TABLE);
-                p._resetInsertionMode();
-            }
-            break;
-        }
-        case html_js_1.TAG_ID.TEMPLATE: {
-            templateEndTagInHead(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.BODY:
-        case html_js_1.TAG_ID.CAPTION:
-        case html_js_1.TAG_ID.COL:
-        case html_js_1.TAG_ID.COLGROUP:
-        case html_js_1.TAG_ID.HTML:
-        case html_js_1.TAG_ID.TBODY:
-        case html_js_1.TAG_ID.TD:
-        case html_js_1.TAG_ID.TFOOT:
-        case html_js_1.TAG_ID.TH:
-        case html_js_1.TAG_ID.THEAD:
-        case html_js_1.TAG_ID.TR: {
-            // Ignore token
-            break;
-        }
-        default: {
-            tokenInTable(p, token);
-        }
-    }
-}
-function tokenInTable(p, token) {
-    const savedFosterParentingState = p.fosterParentingEnabled;
-    p.fosterParentingEnabled = true;
-    // Process token in `In Body` mode
-    modeInBody(p, token);
-    p.fosterParentingEnabled = savedFosterParentingState;
-}
-// The "in table text" insertion mode
-//------------------------------------------------------------------
-function whitespaceCharacterInTableText(p, token) {
-    p.pendingCharacterTokens.push(token);
-}
-function characterInTableText(p, token) {
-    p.pendingCharacterTokens.push(token);
-    p.hasNonWhitespacePendingCharacterToken = true;
-}
-function tokenInTableText(p, token) {
-    let i = 0;
-    if (p.hasNonWhitespacePendingCharacterToken) {
-        for (; i < p.pendingCharacterTokens.length; i++) {
-            tokenInTable(p, p.pendingCharacterTokens[i]);
-        }
-    }
-    else {
-        for (; i < p.pendingCharacterTokens.length; i++) {
-            p._insertCharacters(p.pendingCharacterTokens[i]);
-        }
-    }
-    p.insertionMode = p.originalInsertionMode;
-    p._processToken(token);
-}
-// The "in caption" insertion mode
-//------------------------------------------------------------------
-const TABLE_VOID_ELEMENTS = new Set([html_js_1.TAG_ID.CAPTION, html_js_1.TAG_ID.COL, html_js_1.TAG_ID.COLGROUP, html_js_1.TAG_ID.TBODY, html_js_1.TAG_ID.TD, html_js_1.TAG_ID.TFOOT, html_js_1.TAG_ID.TH, html_js_1.TAG_ID.THEAD, html_js_1.TAG_ID.TR]);
-function startTagInCaption(p, token) {
-    const tn = token.tagID;
-    if (TABLE_VOID_ELEMENTS.has(tn)) {
-        if (p.openElements.hasInTableScope(html_js_1.TAG_ID.CAPTION)) {
-            p.openElements.generateImpliedEndTags();
-            p.openElements.popUntilTagNamePopped(html_js_1.TAG_ID.CAPTION);
-            p.activeFormattingElements.clearToLastMarker();
-            p.insertionMode = InsertionMode.IN_TABLE;
-            startTagInTable(p, token);
-        }
-    }
-    else {
-        startTagInBody(p, token);
-    }
-}
-function endTagInCaption(p, token) {
-    const tn = token.tagID;
-    switch (tn) {
-        case html_js_1.TAG_ID.CAPTION:
-        case html_js_1.TAG_ID.TABLE: {
-            if (p.openElements.hasInTableScope(html_js_1.TAG_ID.CAPTION)) {
-                p.openElements.generateImpliedEndTags();
-                p.openElements.popUntilTagNamePopped(html_js_1.TAG_ID.CAPTION);
-                p.activeFormattingElements.clearToLastMarker();
-                p.insertionMode = InsertionMode.IN_TABLE;
-                if (tn === html_js_1.TAG_ID.TABLE) {
-                    endTagInTable(p, token);
-                }
-            }
-            break;
-        }
-        case html_js_1.TAG_ID.BODY:
-        case html_js_1.TAG_ID.COL:
-        case html_js_1.TAG_ID.COLGROUP:
-        case html_js_1.TAG_ID.HTML:
-        case html_js_1.TAG_ID.TBODY:
-        case html_js_1.TAG_ID.TD:
-        case html_js_1.TAG_ID.TFOOT:
-        case html_js_1.TAG_ID.TH:
-        case html_js_1.TAG_ID.THEAD:
-        case html_js_1.TAG_ID.TR: {
-            // Ignore token
-            break;
-        }
-        default: {
-            endTagInBody(p, token);
-        }
-    }
-}
-// The "in column group" insertion mode
-//------------------------------------------------------------------
-function startTagInColumnGroup(p, token) {
-    switch (token.tagID) {
-        case html_js_1.TAG_ID.HTML: {
-            startTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.COL: {
-            p._appendElement(token, html_js_1.NS.HTML);
-            token.ackSelfClosing = true;
-            break;
-        }
-        case html_js_1.TAG_ID.TEMPLATE: {
-            startTagInHead(p, token);
-            break;
-        }
-        default: {
-            tokenInColumnGroup(p, token);
-        }
-    }
-}
-function endTagInColumnGroup(p, token) {
-    switch (token.tagID) {
-        case html_js_1.TAG_ID.COLGROUP: {
-            if (p.openElements.currentTagId === html_js_1.TAG_ID.COLGROUP) {
-                p.openElements.pop();
-                p.insertionMode = InsertionMode.IN_TABLE;
-            }
-            break;
-        }
-        case html_js_1.TAG_ID.TEMPLATE: {
-            templateEndTagInHead(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.COL: {
-            // Ignore token
-            break;
-        }
-        default: {
-            tokenInColumnGroup(p, token);
-        }
-    }
-}
-function tokenInColumnGroup(p, token) {
-    if (p.openElements.currentTagId === html_js_1.TAG_ID.COLGROUP) {
-        p.openElements.pop();
-        p.insertionMode = InsertionMode.IN_TABLE;
-        p._processToken(token);
-    }
-}
-// The "in table body" insertion mode
-//------------------------------------------------------------------
-function startTagInTableBody(p, token) {
-    switch (token.tagID) {
-        case html_js_1.TAG_ID.TR: {
-            p.openElements.clearBackToTableBodyContext();
-            p._insertElement(token, html_js_1.NS.HTML);
-            p.insertionMode = InsertionMode.IN_ROW;
-            break;
-        }
-        case html_js_1.TAG_ID.TH:
-        case html_js_1.TAG_ID.TD: {
-            p.openElements.clearBackToTableBodyContext();
-            p._insertFakeElement(html_js_1.TAG_NAMES.TR, html_js_1.TAG_ID.TR);
-            p.insertionMode = InsertionMode.IN_ROW;
-            startTagInRow(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.CAPTION:
-        case html_js_1.TAG_ID.COL:
-        case html_js_1.TAG_ID.COLGROUP:
-        case html_js_1.TAG_ID.TBODY:
-        case html_js_1.TAG_ID.TFOOT:
-        case html_js_1.TAG_ID.THEAD: {
-            if (p.openElements.hasTableBodyContextInTableScope()) {
-                p.openElements.clearBackToTableBodyContext();
-                p.openElements.pop();
-                p.insertionMode = InsertionMode.IN_TABLE;
-                startTagInTable(p, token);
-            }
-            break;
-        }
-        default: {
-            startTagInTable(p, token);
-        }
-    }
-}
-function endTagInTableBody(p, token) {
-    const tn = token.tagID;
-    switch (token.tagID) {
-        case html_js_1.TAG_ID.TBODY:
-        case html_js_1.TAG_ID.TFOOT:
-        case html_js_1.TAG_ID.THEAD: {
-            if (p.openElements.hasInTableScope(tn)) {
-                p.openElements.clearBackToTableBodyContext();
-                p.openElements.pop();
-                p.insertionMode = InsertionMode.IN_TABLE;
-            }
-            break;
-        }
-        case html_js_1.TAG_ID.TABLE: {
-            if (p.openElements.hasTableBodyContextInTableScope()) {
-                p.openElements.clearBackToTableBodyContext();
-                p.openElements.pop();
-                p.insertionMode = InsertionMode.IN_TABLE;
-                endTagInTable(p, token);
-            }
-            break;
-        }
-        case html_js_1.TAG_ID.BODY:
-        case html_js_1.TAG_ID.CAPTION:
-        case html_js_1.TAG_ID.COL:
-        case html_js_1.TAG_ID.COLGROUP:
-        case html_js_1.TAG_ID.HTML:
-        case html_js_1.TAG_ID.TD:
-        case html_js_1.TAG_ID.TH:
-        case html_js_1.TAG_ID.TR: {
-            // Ignore token
-            break;
-        }
-        default: {
-            endTagInTable(p, token);
-        }
-    }
-}
-// The "in row" insertion mode
-//------------------------------------------------------------------
-function startTagInRow(p, token) {
-    switch (token.tagID) {
-        case html_js_1.TAG_ID.TH:
-        case html_js_1.TAG_ID.TD: {
-            p.openElements.clearBackToTableRowContext();
-            p._insertElement(token, html_js_1.NS.HTML);
-            p.insertionMode = InsertionMode.IN_CELL;
-            p.activeFormattingElements.insertMarker();
-            break;
-        }
-        case html_js_1.TAG_ID.CAPTION:
-        case html_js_1.TAG_ID.COL:
-        case html_js_1.TAG_ID.COLGROUP:
-        case html_js_1.TAG_ID.TBODY:
-        case html_js_1.TAG_ID.TFOOT:
-        case html_js_1.TAG_ID.THEAD:
-        case html_js_1.TAG_ID.TR: {
-            if (p.openElements.hasInTableScope(html_js_1.TAG_ID.TR)) {
-                p.openElements.clearBackToTableRowContext();
-                p.openElements.pop();
-                p.insertionMode = InsertionMode.IN_TABLE_BODY;
-                startTagInTableBody(p, token);
-            }
-            break;
-        }
-        default: {
-            startTagInTable(p, token);
-        }
-    }
-}
-function endTagInRow(p, token) {
-    switch (token.tagID) {
-        case html_js_1.TAG_ID.TR: {
-            if (p.openElements.hasInTableScope(html_js_1.TAG_ID.TR)) {
-                p.openElements.clearBackToTableRowContext();
-                p.openElements.pop();
-                p.insertionMode = InsertionMode.IN_TABLE_BODY;
-            }
-            break;
-        }
-        case html_js_1.TAG_ID.TABLE: {
-            if (p.openElements.hasInTableScope(html_js_1.TAG_ID.TR)) {
-                p.openElements.clearBackToTableRowContext();
-                p.openElements.pop();
-                p.insertionMode = InsertionMode.IN_TABLE_BODY;
-                endTagInTableBody(p, token);
-            }
-            break;
-        }
-        case html_js_1.TAG_ID.TBODY:
-        case html_js_1.TAG_ID.TFOOT:
-        case html_js_1.TAG_ID.THEAD: {
-            if (p.openElements.hasInTableScope(token.tagID) || p.openElements.hasInTableScope(html_js_1.TAG_ID.TR)) {
-                p.openElements.clearBackToTableRowContext();
-                p.openElements.pop();
-                p.insertionMode = InsertionMode.IN_TABLE_BODY;
-                endTagInTableBody(p, token);
-            }
-            break;
-        }
-        case html_js_1.TAG_ID.BODY:
-        case html_js_1.TAG_ID.CAPTION:
-        case html_js_1.TAG_ID.COL:
-        case html_js_1.TAG_ID.COLGROUP:
-        case html_js_1.TAG_ID.HTML:
-        case html_js_1.TAG_ID.TD:
-        case html_js_1.TAG_ID.TH: {
-            // Ignore end tag
-            break;
-        }
-        default: {
-            endTagInTable(p, token);
-        }
-    }
-}
-// The "in cell" insertion mode
-//------------------------------------------------------------------
-function startTagInCell(p, token) {
-    const tn = token.tagID;
-    if (TABLE_VOID_ELEMENTS.has(tn)) {
-        if (p.openElements.hasInTableScope(html_js_1.TAG_ID.TD) || p.openElements.hasInTableScope(html_js_1.TAG_ID.TH)) {
-            p._closeTableCell();
-            startTagInRow(p, token);
-        }
-    }
-    else {
-        startTagInBody(p, token);
-    }
-}
-function endTagInCell(p, token) {
-    const tn = token.tagID;
-    switch (tn) {
-        case html_js_1.TAG_ID.TD:
-        case html_js_1.TAG_ID.TH: {
-            if (p.openElements.hasInTableScope(tn)) {
-                p.openElements.generateImpliedEndTags();
-                p.openElements.popUntilTagNamePopped(tn);
-                p.activeFormattingElements.clearToLastMarker();
-                p.insertionMode = InsertionMode.IN_ROW;
-            }
-            break;
-        }
-        case html_js_1.TAG_ID.TABLE:
-        case html_js_1.TAG_ID.TBODY:
-        case html_js_1.TAG_ID.TFOOT:
-        case html_js_1.TAG_ID.THEAD:
-        case html_js_1.TAG_ID.TR: {
-            if (p.openElements.hasInTableScope(tn)) {
-                p._closeTableCell();
-                endTagInRow(p, token);
-            }
-            break;
-        }
-        case html_js_1.TAG_ID.BODY:
-        case html_js_1.TAG_ID.CAPTION:
-        case html_js_1.TAG_ID.COL:
-        case html_js_1.TAG_ID.COLGROUP:
-        case html_js_1.TAG_ID.HTML: {
-            // Ignore token
-            break;
-        }
-        default: {
-            endTagInBody(p, token);
-        }
-    }
-}
-// The "in select" insertion mode
-//------------------------------------------------------------------
-function startTagInSelect(p, token) {
-    switch (token.tagID) {
-        case html_js_1.TAG_ID.HTML: {
-            startTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.OPTION: {
-            if (p.openElements.currentTagId === html_js_1.TAG_ID.OPTION) {
-                p.openElements.pop();
-            }
-            p._insertElement(token, html_js_1.NS.HTML);
-            break;
-        }
-        case html_js_1.TAG_ID.OPTGROUP: {
-            if (p.openElements.currentTagId === html_js_1.TAG_ID.OPTION) {
-                p.openElements.pop();
-            }
-            if (p.openElements.currentTagId === html_js_1.TAG_ID.OPTGROUP) {
-                p.openElements.pop();
-            }
-            p._insertElement(token, html_js_1.NS.HTML);
-            break;
-        }
-        case html_js_1.TAG_ID.INPUT:
-        case html_js_1.TAG_ID.KEYGEN:
-        case html_js_1.TAG_ID.TEXTAREA:
-        case html_js_1.TAG_ID.SELECT: {
-            if (p.openElements.hasInSelectScope(html_js_1.TAG_ID.SELECT)) {
-                p.openElements.popUntilTagNamePopped(html_js_1.TAG_ID.SELECT);
-                p._resetInsertionMode();
-                if (token.tagID !== html_js_1.TAG_ID.SELECT) {
-                    p._processStartTag(token);
-                }
-            }
-            break;
-        }
-        case html_js_1.TAG_ID.SCRIPT:
-        case html_js_1.TAG_ID.TEMPLATE: {
-            startTagInHead(p, token);
-            break;
-        }
-        default:
-        // Do nothing
-    }
-}
-function endTagInSelect(p, token) {
-    switch (token.tagID) {
-        case html_js_1.TAG_ID.OPTGROUP: {
-            if (p.openElements.stackTop > 0 &&
-                p.openElements.currentTagId === html_js_1.TAG_ID.OPTION &&
-                p.openElements.tagIDs[p.openElements.stackTop - 1] === html_js_1.TAG_ID.OPTGROUP) {
-                p.openElements.pop();
-            }
-            if (p.openElements.currentTagId === html_js_1.TAG_ID.OPTGROUP) {
-                p.openElements.pop();
-            }
-            break;
-        }
-        case html_js_1.TAG_ID.OPTION: {
-            if (p.openElements.currentTagId === html_js_1.TAG_ID.OPTION) {
-                p.openElements.pop();
-            }
-            break;
-        }
-        case html_js_1.TAG_ID.SELECT: {
-            if (p.openElements.hasInSelectScope(html_js_1.TAG_ID.SELECT)) {
-                p.openElements.popUntilTagNamePopped(html_js_1.TAG_ID.SELECT);
-                p._resetInsertionMode();
-            }
-            break;
-        }
-        case html_js_1.TAG_ID.TEMPLATE: {
-            templateEndTagInHead(p, token);
-            break;
-        }
-        default:
-        // Do nothing
-    }
-}
-// The "in select in table" insertion mode
-//------------------------------------------------------------------
-function startTagInSelectInTable(p, token) {
-    const tn = token.tagID;
-    if (tn === html_js_1.TAG_ID.CAPTION ||
-        tn === html_js_1.TAG_ID.TABLE ||
-        tn === html_js_1.TAG_ID.TBODY ||
-        tn === html_js_1.TAG_ID.TFOOT ||
-        tn === html_js_1.TAG_ID.THEAD ||
-        tn === html_js_1.TAG_ID.TR ||
-        tn === html_js_1.TAG_ID.TD ||
-        tn === html_js_1.TAG_ID.TH) {
-        p.openElements.popUntilTagNamePopped(html_js_1.TAG_ID.SELECT);
-        p._resetInsertionMode();
-        p._processStartTag(token);
-    }
-    else {
-        startTagInSelect(p, token);
-    }
-}
-function endTagInSelectInTable(p, token) {
-    const tn = token.tagID;
-    if (tn === html_js_1.TAG_ID.CAPTION ||
-        tn === html_js_1.TAG_ID.TABLE ||
-        tn === html_js_1.TAG_ID.TBODY ||
-        tn === html_js_1.TAG_ID.TFOOT ||
-        tn === html_js_1.TAG_ID.THEAD ||
-        tn === html_js_1.TAG_ID.TR ||
-        tn === html_js_1.TAG_ID.TD ||
-        tn === html_js_1.TAG_ID.TH) {
-        if (p.openElements.hasInTableScope(tn)) {
-            p.openElements.popUntilTagNamePopped(html_js_1.TAG_ID.SELECT);
-            p._resetInsertionMode();
-            p.onEndTag(token);
-        }
-    }
-    else {
-        endTagInSelect(p, token);
-    }
-}
-// The "in template" insertion mode
-//------------------------------------------------------------------
-function startTagInTemplate(p, token) {
-    switch (token.tagID) {
-        // First, handle tags that can start without a mode change
-        case html_js_1.TAG_ID.BASE:
-        case html_js_1.TAG_ID.BASEFONT:
-        case html_js_1.TAG_ID.BGSOUND:
-        case html_js_1.TAG_ID.LINK:
-        case html_js_1.TAG_ID.META:
-        case html_js_1.TAG_ID.NOFRAMES:
-        case html_js_1.TAG_ID.SCRIPT:
-        case html_js_1.TAG_ID.STYLE:
-        case html_js_1.TAG_ID.TEMPLATE:
-        case html_js_1.TAG_ID.TITLE: {
-            startTagInHead(p, token);
-            break;
-        }
-        // Re-process the token in the appropriate mode
-        case html_js_1.TAG_ID.CAPTION:
-        case html_js_1.TAG_ID.COLGROUP:
-        case html_js_1.TAG_ID.TBODY:
-        case html_js_1.TAG_ID.TFOOT:
-        case html_js_1.TAG_ID.THEAD: {
-            p.tmplInsertionModeStack[0] = InsertionMode.IN_TABLE;
-            p.insertionMode = InsertionMode.IN_TABLE;
-            startTagInTable(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.COL: {
-            p.tmplInsertionModeStack[0] = InsertionMode.IN_COLUMN_GROUP;
-            p.insertionMode = InsertionMode.IN_COLUMN_GROUP;
-            startTagInColumnGroup(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.TR: {
-            p.tmplInsertionModeStack[0] = InsertionMode.IN_TABLE_BODY;
-            p.insertionMode = InsertionMode.IN_TABLE_BODY;
-            startTagInTableBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.TD:
-        case html_js_1.TAG_ID.TH: {
-            p.tmplInsertionModeStack[0] = InsertionMode.IN_ROW;
-            p.insertionMode = InsertionMode.IN_ROW;
-            startTagInRow(p, token);
-            break;
-        }
-        default: {
-            p.tmplInsertionModeStack[0] = InsertionMode.IN_BODY;
-            p.insertionMode = InsertionMode.IN_BODY;
-            startTagInBody(p, token);
-        }
-    }
-}
-function endTagInTemplate(p, token) {
-    if (token.tagID === html_js_1.TAG_ID.TEMPLATE) {
-        templateEndTagInHead(p, token);
-    }
-}
-function eofInTemplate(p, token) {
-    if (p.openElements.tmplCount > 0) {
-        p.openElements.popUntilTagNamePopped(html_js_1.TAG_ID.TEMPLATE);
-        p.activeFormattingElements.clearToLastMarker();
-        p.tmplInsertionModeStack.shift();
-        p._resetInsertionMode();
-        p.onEof(token);
-    }
-    else {
-        stopParsing(p, token);
-    }
-}
-// The "after body" insertion mode
-//------------------------------------------------------------------
-function startTagAfterBody(p, token) {
-    if (token.tagID === html_js_1.TAG_ID.HTML) {
-        startTagInBody(p, token);
-    }
-    else {
-        tokenAfterBody(p, token);
-    }
-}
-function endTagAfterBody(p, token) {
-    var _a;
-    if (token.tagID === html_js_1.TAG_ID.HTML) {
-        if (!p.fragmentContext) {
-            p.insertionMode = InsertionMode.AFTER_AFTER_BODY;
-        }
-        //NOTE: <html> is never popped from the stack, so we need to updated
-        //the end location explicitly.
-        if (p.options.sourceCodeLocationInfo && p.openElements.tagIDs[0] === html_js_1.TAG_ID.HTML) {
-            p._setEndLocation(p.openElements.items[0], token);
-            // Update the body element, if it doesn't have an end tag
-            const bodyElement = p.openElements.items[1];
-            if (bodyElement && !((_a = p.treeAdapter.getNodeSourceCodeLocation(bodyElement)) === null || _a === void 0 ? void 0 : _a.endTag)) {
-                p._setEndLocation(bodyElement, token);
-            }
-        }
-    }
-    else {
-        tokenAfterBody(p, token);
-    }
-}
-function tokenAfterBody(p, token) {
-    p.insertionMode = InsertionMode.IN_BODY;
-    modeInBody(p, token);
-}
-// The "in frameset" insertion mode
-//------------------------------------------------------------------
-function startTagInFrameset(p, token) {
-    switch (token.tagID) {
-        case html_js_1.TAG_ID.HTML: {
-            startTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.FRAMESET: {
-            p._insertElement(token, html_js_1.NS.HTML);
-            break;
-        }
-        case html_js_1.TAG_ID.FRAME: {
-            p._appendElement(token, html_js_1.NS.HTML);
-            token.ackSelfClosing = true;
-            break;
-        }
-        case html_js_1.TAG_ID.NOFRAMES: {
-            startTagInHead(p, token);
-            break;
-        }
-        default:
-        // Do nothing
-    }
-}
-function endTagInFrameset(p, token) {
-    if (token.tagID === html_js_1.TAG_ID.FRAMESET && !p.openElements.isRootHtmlElementCurrent()) {
-        p.openElements.pop();
-        if (!p.fragmentContext && p.openElements.currentTagId !== html_js_1.TAG_ID.FRAMESET) {
-            p.insertionMode = InsertionMode.AFTER_FRAMESET;
-        }
-    }
-}
-// The "after frameset" insertion mode
-//------------------------------------------------------------------
-function startTagAfterFrameset(p, token) {
-    switch (token.tagID) {
-        case html_js_1.TAG_ID.HTML: {
-            startTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.NOFRAMES: {
-            startTagInHead(p, token);
-            break;
-        }
-        default:
-        // Do nothing
-    }
-}
-function endTagAfterFrameset(p, token) {
-    if (token.tagID === html_js_1.TAG_ID.HTML) {
-        p.insertionMode = InsertionMode.AFTER_AFTER_FRAMESET;
-    }
-}
-// The "after after body" insertion mode
-//------------------------------------------------------------------
-function startTagAfterAfterBody(p, token) {
-    if (token.tagID === html_js_1.TAG_ID.HTML) {
-        startTagInBody(p, token);
-    }
-    else {
-        tokenAfterAfterBody(p, token);
-    }
-}
-function tokenAfterAfterBody(p, token) {
-    p.insertionMode = InsertionMode.IN_BODY;
-    modeInBody(p, token);
-}
-// The "after after frameset" insertion mode
-//------------------------------------------------------------------
-function startTagAfterAfterFrameset(p, token) {
-    switch (token.tagID) {
-        case html_js_1.TAG_ID.HTML: {
-            startTagInBody(p, token);
-            break;
-        }
-        case html_js_1.TAG_ID.NOFRAMES: {
-            startTagInHead(p, token);
-            break;
-        }
-        default:
-        // Do nothing
-    }
-}
-// The rules for parsing tokens in foreign content
-//------------------------------------------------------------------
-function nullCharacterInForeignContent(p, token) {
-    token.chars = unicode.REPLACEMENT_CHARACTER;
-    p._insertCharacters(token);
-}
-function characterInForeignContent(p, token) {
-    p._insertCharacters(token);
-    p.framesetOk = false;
-}
-function popUntilHtmlOrIntegrationPoint(p) {
-    while (p.treeAdapter.getNamespaceURI(p.openElements.current) !== html_js_1.NS.HTML &&
-        !p._isIntegrationPoint(p.openElements.currentTagId, p.openElements.current)) {
-        p.openElements.pop();
-    }
-}
-function startTagInForeignContent(p, token) {
-    if (foreignContent.causesExit(token)) {
-        popUntilHtmlOrIntegrationPoint(p);
-        p._startTagOutsideForeignContent(token);
-    }
-    else {
-        const current = p._getAdjustedCurrentElement();
-        const currentNs = p.treeAdapter.getNamespaceURI(current);
-        if (currentNs === html_js_1.NS.MATHML) {
-            foreignContent.adjustTokenMathMLAttrs(token);
-        }
-        else if (currentNs === html_js_1.NS.SVG) {
-            foreignContent.adjustTokenSVGTagName(token);
-            foreignContent.adjustTokenSVGAttrs(token);
-        }
-        foreignContent.adjustTokenXMLAttrs(token);
-        if (token.selfClosing) {
-            p._appendElement(token, currentNs);
-        }
-        else {
-            p._insertElement(token, currentNs);
-        }
-        token.ackSelfClosing = true;
-    }
-}
-function endTagInForeignContent(p, token) {
-    if (token.tagID === html_js_1.TAG_ID.P || token.tagID === html_js_1.TAG_ID.BR) {
-        popUntilHtmlOrIntegrationPoint(p);
-        p._endTagOutsideForeignContent(token);
-        return;
-    }
-    for (let i = p.openElements.stackTop; i > 0; i--) {
-        const element = p.openElements.items[i];
-        if (p.treeAdapter.getNamespaceURI(element) === html_js_1.NS.HTML) {
-            p._endTagOutsideForeignContent(token);
-            break;
-        }
-        const tagName = p.treeAdapter.getTagName(element);
-        if (tagName.toLowerCase() === token.tagName) {
-            //NOTE: update the token tag name for `_setEndLocation`.
-            token.tagName = tagName;
-            p.openElements.shortenToLength(i);
-            break;
-        }
-    }
-}
-//# sourceMappingURL=index.js.map
+//# sourceMappingURL=Parser.js.map
 
 /***/ }),
 
-/***/ 2012:
+/***/ 5001:
 /***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
 
 "use strict";
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.OpenElementStack = void 0;
-const html_js_1 = __nccwpck_require__(4625);
-//Element utils
-const IMPLICIT_END_TAG_REQUIRED = new Set([html_js_1.TAG_ID.DD, html_js_1.TAG_ID.DT, html_js_1.TAG_ID.LI, html_js_1.TAG_ID.OPTGROUP, html_js_1.TAG_ID.OPTION, html_js_1.TAG_ID.P, html_js_1.TAG_ID.RB, html_js_1.TAG_ID.RP, html_js_1.TAG_ID.RT, html_js_1.TAG_ID.RTC]);
-const IMPLICIT_END_TAG_REQUIRED_THOROUGHLY = new Set([
-    ...IMPLICIT_END_TAG_REQUIRED,
-    html_js_1.TAG_ID.CAPTION,
-    html_js_1.TAG_ID.COLGROUP,
-    html_js_1.TAG_ID.TBODY,
-    html_js_1.TAG_ID.TD,
-    html_js_1.TAG_ID.TFOOT,
-    html_js_1.TAG_ID.TH,
-    html_js_1.TAG_ID.THEAD,
-    html_js_1.TAG_ID.TR,
-]);
-const SCOPING_ELEMENT_NS = new Map([
-    [html_js_1.TAG_ID.APPLET, html_js_1.NS.HTML],
-    [html_js_1.TAG_ID.CAPTION, html_js_1.NS.HTML],
-    [html_js_1.TAG_ID.HTML, html_js_1.NS.HTML],
-    [html_js_1.TAG_ID.MARQUEE, html_js_1.NS.HTML],
-    [html_js_1.TAG_ID.OBJECT, html_js_1.NS.HTML],
-    [html_js_1.TAG_ID.TABLE, html_js_1.NS.HTML],
-    [html_js_1.TAG_ID.TD, html_js_1.NS.HTML],
-    [html_js_1.TAG_ID.TEMPLATE, html_js_1.NS.HTML],
-    [html_js_1.TAG_ID.TH, html_js_1.NS.HTML],
-    [html_js_1.TAG_ID.ANNOTATION_XML, html_js_1.NS.MATHML],
-    [html_js_1.TAG_ID.MI, html_js_1.NS.MATHML],
-    [html_js_1.TAG_ID.MN, html_js_1.NS.MATHML],
-    [html_js_1.TAG_ID.MO, html_js_1.NS.MATHML],
-    [html_js_1.TAG_ID.MS, html_js_1.NS.MATHML],
-    [html_js_1.TAG_ID.MTEXT, html_js_1.NS.MATHML],
-    [html_js_1.TAG_ID.DESC, html_js_1.NS.SVG],
-    [html_js_1.TAG_ID.FOREIGN_OBJECT, html_js_1.NS.SVG],
-    [html_js_1.TAG_ID.TITLE, html_js_1.NS.SVG],
-]);
-const NAMED_HEADERS = [html_js_1.TAG_ID.H1, html_js_1.TAG_ID.H2, html_js_1.TAG_ID.H3, html_js_1.TAG_ID.H4, html_js_1.TAG_ID.H5, html_js_1.TAG_ID.H6];
-const TABLE_ROW_CONTEXT = [html_js_1.TAG_ID.TR, html_js_1.TAG_ID.TEMPLATE, html_js_1.TAG_ID.HTML];
-const TABLE_BODY_CONTEXT = [html_js_1.TAG_ID.TBODY, html_js_1.TAG_ID.TFOOT, html_js_1.TAG_ID.THEAD, html_js_1.TAG_ID.TEMPLATE, html_js_1.TAG_ID.HTML];
-const TABLE_CONTEXT = [html_js_1.TAG_ID.TABLE, html_js_1.TAG_ID.TEMPLATE, html_js_1.TAG_ID.HTML];
-const TABLE_CELLS = [html_js_1.TAG_ID.TD, html_js_1.TAG_ID.TH];
-//Stack of open elements
-class OpenElementStack {
-    get currentTmplContentOrNode() {
-        return this._isInTemplate() ? this.treeAdapter.getTemplateContent(this.current) : this.current;
+exports.QuoteType = void 0;
+const decode_1 = __nccwpck_require__(1678);
+var CharCodes;
+(function (CharCodes) {
+    CharCodes[CharCodes["Tab"] = 9] = "Tab";
+    CharCodes[CharCodes["NewLine"] = 10] = "NewLine";
+    CharCodes[CharCodes["FormFeed"] = 12] = "FormFeed";
+    CharCodes[CharCodes["CarriageReturn"] = 13] = "CarriageReturn";
+    CharCodes[CharCodes["Space"] = 32] = "Space";
+    CharCodes[CharCodes["ExclamationMark"] = 33] = "ExclamationMark";
+    CharCodes[CharCodes["Number"] = 35] = "Number";
+    CharCodes[CharCodes["Amp"] = 38] = "Amp";
+    CharCodes[CharCodes["SingleQuote"] = 39] = "SingleQuote";
+    CharCodes[CharCodes["DoubleQuote"] = 34] = "DoubleQuote";
+    CharCodes[CharCodes["Dash"] = 45] = "Dash";
+    CharCodes[CharCodes["Slash"] = 47] = "Slash";
+    CharCodes[CharCodes["Zero"] = 48] = "Zero";
+    CharCodes[CharCodes["Nine"] = 57] = "Nine";
+    CharCodes[CharCodes["Semi"] = 59] = "Semi";
+    CharCodes[CharCodes["Lt"] = 60] = "Lt";
+    CharCodes[CharCodes["Eq"] = 61] = "Eq";
+    CharCodes[CharCodes["Gt"] = 62] = "Gt";
+    CharCodes[CharCodes["Questionmark"] = 63] = "Questionmark";
+    CharCodes[CharCodes["UpperA"] = 65] = "UpperA";
+    CharCodes[CharCodes["LowerA"] = 97] = "LowerA";
+    CharCodes[CharCodes["UpperF"] = 70] = "UpperF";
+    CharCodes[CharCodes["LowerF"] = 102] = "LowerF";
+    CharCodes[CharCodes["UpperZ"] = 90] = "UpperZ";
+    CharCodes[CharCodes["LowerZ"] = 122] = "LowerZ";
+    CharCodes[CharCodes["LowerX"] = 120] = "LowerX";
+    CharCodes[CharCodes["OpeningSquareBracket"] = 91] = "OpeningSquareBracket";
+})(CharCodes || (CharCodes = {}));
+/** All the states the tokenizer can be in. */
+var State;
+(function (State) {
+    State[State["Text"] = 1] = "Text";
+    State[State["BeforeTagName"] = 2] = "BeforeTagName";
+    State[State["InTagName"] = 3] = "InTagName";
+    State[State["InSelfClosingTag"] = 4] = "InSelfClosingTag";
+    State[State["BeforeClosingTagName"] = 5] = "BeforeClosingTagName";
+    State[State["InClosingTagName"] = 6] = "InClosingTagName";
+    State[State["AfterClosingTagName"] = 7] = "AfterClosingTagName";
+    // Attributes
+    State[State["BeforeAttributeName"] = 8] = "BeforeAttributeName";
+    State[State["InAttributeName"] = 9] = "InAttributeName";
+    State[State["AfterAttributeName"] = 10] = "AfterAttributeName";
+    State[State["BeforeAttributeValue"] = 11] = "BeforeAttributeValue";
+    State[State["InAttributeValueDq"] = 12] = "InAttributeValueDq";
+    State[State["InAttributeValueSq"] = 13] = "InAttributeValueSq";
+    State[State["InAttributeValueNq"] = 14] = "InAttributeValueNq";
+    // Declarations
+    State[State["BeforeDeclaration"] = 15] = "BeforeDeclaration";
+    State[State["InDeclaration"] = 16] = "InDeclaration";
+    // Processing instructions
+    State[State["InProcessingInstruction"] = 17] = "InProcessingInstruction";
+    // Comments & CDATA
+    State[State["BeforeComment"] = 18] = "BeforeComment";
+    State[State["CDATASequence"] = 19] = "CDATASequence";
+    State[State["InSpecialComment"] = 20] = "InSpecialComment";
+    State[State["InCommentLike"] = 21] = "InCommentLike";
+    // Special tags
+    State[State["BeforeSpecialS"] = 22] = "BeforeSpecialS";
+    State[State["BeforeSpecialT"] = 23] = "BeforeSpecialT";
+    State[State["SpecialStartSequence"] = 24] = "SpecialStartSequence";
+    State[State["InSpecialTag"] = 25] = "InSpecialTag";
+    State[State["InEntity"] = 26] = "InEntity";
+})(State || (State = {}));
+function isWhitespace(c) {
+    return (c === CharCodes.Space ||
+        c === CharCodes.NewLine ||
+        c === CharCodes.Tab ||
+        c === CharCodes.FormFeed ||
+        c === CharCodes.CarriageReturn);
+}
+function isEndOfTagSection(c) {
+    return c === CharCodes.Slash || c === CharCodes.Gt || isWhitespace(c);
+}
+function isASCIIAlpha(c) {
+    return ((c >= CharCodes.LowerA && c <= CharCodes.LowerZ) ||
+        (c >= CharCodes.UpperA && c <= CharCodes.UpperZ));
+}
+var QuoteType;
+(function (QuoteType) {
+    QuoteType[QuoteType["NoValue"] = 0] = "NoValue";
+    QuoteType[QuoteType["Unquoted"] = 1] = "Unquoted";
+    QuoteType[QuoteType["Single"] = 2] = "Single";
+    QuoteType[QuoteType["Double"] = 3] = "Double";
+})(QuoteType || (exports.QuoteType = QuoteType = {}));
+/**
+ * Sequences used to match longer strings.
+ *
+ * We don't have `Script`, `Style`, or `Title` here. Instead, we re-use the *End
+ * sequences with an increased offset.
+ */
+const Sequences = {
+    Cdata: new Uint8Array([0x43, 0x44, 0x41, 0x54, 0x41, 0x5b]), // CDATA[
+    CdataEnd: new Uint8Array([0x5d, 0x5d, 0x3e]), // ]]>
+    CommentEnd: new Uint8Array([0x2d, 0x2d, 0x3e]), // `-->`
+    ScriptEnd: new Uint8Array([0x3c, 0x2f, 0x73, 0x63, 0x72, 0x69, 0x70, 0x74]), // `</script`
+    StyleEnd: new Uint8Array([0x3c, 0x2f, 0x73, 0x74, 0x79, 0x6c, 0x65]), // `</style`
+    TitleEnd: new Uint8Array([0x3c, 0x2f, 0x74, 0x69, 0x74, 0x6c, 0x65]), // `</title`
+    TextareaEnd: new Uint8Array([
+        0x3c, 0x2f, 0x74, 0x65, 0x78, 0x74, 0x61, 0x72, 0x65, 0x61,
+    ]), // `</textarea`
+    XmpEnd: new Uint8Array([0x3c, 0x2f, 0x78, 0x6d, 0x70]), // `</xmp`
+};
+class Tokenizer {
+    constructor({ xmlMode = false, decodeEntities = true, }, cbs) {
+        this.cbs = cbs;
+        /** The current state the tokenizer is in. */
+        this.state = State.Text;
+        /** The read buffer. */
+        this.buffer = "";
+        /** The beginning of the section that is currently being read. */
+        this.sectionStart = 0;
+        /** The index within the buffer that we are currently looking at. */
+        this.index = 0;
+        /** The start of the last entity. */
+        this.entityStart = 0;
+        /** Some behavior, eg. when decoding entities, is done while we are in another state. This keeps track of the other state type. */
+        this.baseState = State.Text;
+        /** For special parsing behavior inside of script and style tags. */
+        this.isSpecial = false;
+        /** Indicates whether the tokenizer has been paused. */
+        this.running = true;
+        /** The offset of the current buffer. */
+        this.offset = 0;
+        this.currentSequence = undefined;
+        this.sequenceIndex = 0;
+        this.xmlMode = xmlMode;
+        this.decodeEntities = decodeEntities;
+        this.entityDecoder = new decode_1.EntityDecoder(xmlMode ? decode_1.xmlDecodeTree : decode_1.htmlDecodeTree, (cp, consumed) => this.emitCodePoint(cp, consumed));
     }
-    constructor(document, treeAdapter, handler) {
-        this.treeAdapter = treeAdapter;
-        this.handler = handler;
-        this.items = [];
-        this.tagIDs = [];
-        this.stackTop = -1;
-        this.tmplCount = 0;
-        this.currentTagId = html_js_1.TAG_ID.UNKNOWN;
-        this.current = document;
+    reset() {
+        this.state = State.Text;
+        this.buffer = "";
+        this.sectionStart = 0;
+        this.index = 0;
+        this.baseState = State.Text;
+        this.currentSequence = undefined;
+        this.running = true;
+        this.offset = 0;
     }
-    //Index of element
-    _indexOf(element) {
-        return this.items.lastIndexOf(element, this.stackTop);
+    write(chunk) {
+        this.offset += this.buffer.length;
+        this.buffer = chunk;
+        this.parse();
     }
-    //Update current element
-    _isInTemplate() {
-        return this.currentTagId === html_js_1.TAG_ID.TEMPLATE && this.treeAdapter.getNamespaceURI(this.current) === html_js_1.NS.HTML;
+    end() {
+        if (this.running)
+            this.finish();
     }
-    _updateCurrentElement() {
-        this.current = this.items[this.stackTop];
-        this.currentTagId = this.tagIDs[this.stackTop];
+    pause() {
+        this.running = false;
     }
-    //Mutations
-    push(element, tagID) {
-        this.stackTop++;
-        this.items[this.stackTop] = element;
-        this.current = element;
-        this.tagIDs[this.stackTop] = tagID;
-        this.currentTagId = tagID;
-        if (this._isInTemplate()) {
-            this.tmplCount++;
+    resume() {
+        this.running = true;
+        if (this.index < this.buffer.length + this.offset) {
+            this.parse();
         }
-        this.handler.onItemPush(element, tagID, true);
     }
-    pop() {
-        const popped = this.current;
-        if (this.tmplCount > 0 && this._isInTemplate()) {
-            this.tmplCount--;
-        }
-        this.stackTop--;
-        this._updateCurrentElement();
-        this.handler.onItemPop(popped, true);
-    }
-    replace(oldElement, newElement) {
-        const idx = this._indexOf(oldElement);
-        this.items[idx] = newElement;
-        if (idx === this.stackTop) {
-            this.current = newElement;
-        }
-    }
-    insertAfter(referenceElement, newElement, newElementID) {
-        const insertionIdx = this._indexOf(referenceElement) + 1;
-        this.items.splice(insertionIdx, 0, newElement);
-        this.tagIDs.splice(insertionIdx, 0, newElementID);
-        this.stackTop++;
-        if (insertionIdx === this.stackTop) {
-            this._updateCurrentElement();
-        }
-        this.handler.onItemPush(this.current, this.currentTagId, insertionIdx === this.stackTop);
-    }
-    popUntilTagNamePopped(tagName) {
-        let targetIdx = this.stackTop + 1;
-        do {
-            targetIdx = this.tagIDs.lastIndexOf(tagName, targetIdx - 1);
-        } while (targetIdx > 0 && this.treeAdapter.getNamespaceURI(this.items[targetIdx]) !== html_js_1.NS.HTML);
-        this.shortenToLength(targetIdx < 0 ? 0 : targetIdx);
-    }
-    shortenToLength(idx) {
-        while (this.stackTop >= idx) {
-            const popped = this.current;
-            if (this.tmplCount > 0 && this._isInTemplate()) {
-                this.tmplCount -= 1;
+    stateText(c) {
+        if (c === CharCodes.Lt ||
+            (!this.decodeEntities && this.fastForwardTo(CharCodes.Lt))) {
+            if (this.index > this.sectionStart) {
+                this.cbs.ontext(this.sectionStart, this.index);
             }
-            this.stackTop--;
-            this._updateCurrentElement();
-            this.handler.onItemPop(popped, this.stackTop < idx);
+            this.state = State.BeforeTagName;
+            this.sectionStart = this.index;
+        }
+        else if (this.decodeEntities && c === CharCodes.Amp) {
+            this.startEntity();
         }
     }
-    popUntilElementPopped(element) {
-        const idx = this._indexOf(element);
-        this.shortenToLength(idx < 0 ? 0 : idx);
+    stateSpecialStartSequence(c) {
+        const isEnd = this.sequenceIndex === this.currentSequence.length;
+        const isMatch = isEnd
+            ? // If we are at the end of the sequence, make sure the tag name has ended
+                isEndOfTagSection(c)
+            : // Otherwise, do a case-insensitive comparison
+                (c | 0x20) === this.currentSequence[this.sequenceIndex];
+        if (!isMatch) {
+            this.isSpecial = false;
+        }
+        else if (!isEnd) {
+            this.sequenceIndex++;
+            return;
+        }
+        this.sequenceIndex = 0;
+        this.state = State.InTagName;
+        this.stateInTagName(c);
     }
-    popUntilPopped(tagNames, targetNS) {
-        const idx = this._indexOfTagNames(tagNames, targetNS);
-        this.shortenToLength(idx < 0 ? 0 : idx);
-    }
-    popUntilNumberedHeaderPopped() {
-        this.popUntilPopped(NAMED_HEADERS, html_js_1.NS.HTML);
-    }
-    popUntilTableCellPopped() {
-        this.popUntilPopped(TABLE_CELLS, html_js_1.NS.HTML);
-    }
-    popAllUpToHtmlElement() {
-        //NOTE: here we assume that the root <html> element is always first in the open element stack, so
-        //we perform this fast stack clean up.
-        this.tmplCount = 0;
-        this.shortenToLength(1);
-    }
-    _indexOfTagNames(tagNames, namespace) {
-        for (let i = this.stackTop; i >= 0; i--) {
-            if (tagNames.includes(this.tagIDs[i]) && this.treeAdapter.getNamespaceURI(this.items[i]) === namespace) {
-                return i;
+    /** Look for an end tag. For <title> tags, also decode entities. */
+    stateInSpecialTag(c) {
+        if (this.sequenceIndex === this.currentSequence.length) {
+            if (c === CharCodes.Gt || isWhitespace(c)) {
+                const endOfText = this.index - this.currentSequence.length;
+                if (this.sectionStart < endOfText) {
+                    // Spoof the index so that reported locations match up.
+                    const actualIndex = this.index;
+                    this.index = endOfText;
+                    this.cbs.ontext(this.sectionStart, endOfText);
+                    this.index = actualIndex;
+                }
+                this.isSpecial = false;
+                this.sectionStart = endOfText + 2; // Skip over the `</`
+                this.stateInClosingTagName(c);
+                return; // We are done; skip the rest of the function.
             }
+            this.sequenceIndex = 0;
+        }
+        if ((c | 0x20) === this.currentSequence[this.sequenceIndex]) {
+            this.sequenceIndex += 1;
+        }
+        else if (this.sequenceIndex === 0) {
+            if (this.currentSequence === Sequences.TitleEnd) {
+                // We have to parse entities in <title> tags.
+                if (this.decodeEntities && c === CharCodes.Amp) {
+                    this.startEntity();
+                }
+            }
+            else if (this.fastForwardTo(CharCodes.Lt)) {
+                // Outside of <title> tags, we can fast-forward.
+                this.sequenceIndex = 1;
+            }
+        }
+        else {
+            // If we see a `<`, set the sequence index to 1; useful for eg. `<</script>`.
+            this.sequenceIndex = Number(c === CharCodes.Lt);
+        }
+    }
+    stateCDATASequence(c) {
+        if (c === Sequences.Cdata[this.sequenceIndex]) {
+            if (++this.sequenceIndex === Sequences.Cdata.length) {
+                this.state = State.InCommentLike;
+                this.currentSequence = Sequences.CdataEnd;
+                this.sequenceIndex = 0;
+                this.sectionStart = this.index + 1;
+            }
+        }
+        else {
+            this.sequenceIndex = 0;
+            this.state = State.InDeclaration;
+            this.stateInDeclaration(c); // Reconsume the character
+        }
+    }
+    /**
+     * When we wait for one specific character, we can speed things up
+     * by skipping through the buffer until we find it.
+     *
+     * @returns Whether the character was found.
+     */
+    fastForwardTo(c) {
+        while (++this.index < this.buffer.length + this.offset) {
+            if (this.buffer.charCodeAt(this.index - this.offset) === c) {
+                return true;
+            }
+        }
+        /*
+         * We increment the index at the end of the `parse` loop,
+         * so set it to `buffer.length - 1` here.
+         *
+         * TODO: Refactor `parse` to increment index before calling states.
+         */
+        this.index = this.buffer.length + this.offset - 1;
+        return false;
+    }
+    /**
+     * Comments and CDATA end with `-->` and `]]>`.
+     *
+     * Their common qualities are:
+     * - Their end sequences have a distinct character they start with.
+     * - That character is then repeated, so we have to check multiple repeats.
+     * - All characters but the start character of the sequence can be skipped.
+     */
+    stateInCommentLike(c) {
+        if (c === this.currentSequence[this.sequenceIndex]) {
+            if (++this.sequenceIndex === this.currentSequence.length) {
+                if (this.currentSequence === Sequences.CdataEnd) {
+                    this.cbs.oncdata(this.sectionStart, this.index, 2);
+                }
+                else {
+                    this.cbs.oncomment(this.sectionStart, this.index, 2);
+                }
+                this.sequenceIndex = 0;
+                this.sectionStart = this.index + 1;
+                this.state = State.Text;
+            }
+        }
+        else if (this.sequenceIndex === 0) {
+            // Fast-forward to the first character of the sequence
+            if (this.fastForwardTo(this.currentSequence[0])) {
+                this.sequenceIndex = 1;
+            }
+        }
+        else if (c !== this.currentSequence[this.sequenceIndex - 1]) {
+            // Allow long sequences, eg. --->, ]]]>
+            this.sequenceIndex = 0;
+        }
+    }
+    /**
+     * HTML only allows ASCII alpha characters (a-z and A-Z) at the beginning of a tag name.
+     *
+     * XML allows a lot more characters here (@see https://www.w3.org/TR/REC-xml/#NT-NameStartChar).
+     * We allow anything that wouldn't end the tag.
+     */
+    isTagStartChar(c) {
+        return this.xmlMode ? !isEndOfTagSection(c) : isASCIIAlpha(c);
+    }
+    startSpecial(sequence, offset) {
+        this.isSpecial = true;
+        this.currentSequence = sequence;
+        this.sequenceIndex = offset;
+        this.state = State.SpecialStartSequence;
+    }
+    stateBeforeTagName(c) {
+        if (c === CharCodes.ExclamationMark) {
+            this.state = State.BeforeDeclaration;
+            this.sectionStart = this.index + 1;
+        }
+        else if (c === CharCodes.Questionmark) {
+            this.state = State.InProcessingInstruction;
+            this.sectionStart = this.index + 1;
+        }
+        else if (this.isTagStartChar(c)) {
+            const lower = c | 0x20;
+            this.sectionStart = this.index;
+            if (this.xmlMode) {
+                this.state = State.InTagName;
+            }
+            else if (lower === Sequences.ScriptEnd[2]) {
+                this.state = State.BeforeSpecialS;
+            }
+            else if (lower === Sequences.TitleEnd[2] ||
+                lower === Sequences.XmpEnd[2]) {
+                this.state = State.BeforeSpecialT;
+            }
+            else {
+                this.state = State.InTagName;
+            }
+        }
+        else if (c === CharCodes.Slash) {
+            this.state = State.BeforeClosingTagName;
+        }
+        else {
+            this.state = State.Text;
+            this.stateText(c);
+        }
+    }
+    stateInTagName(c) {
+        if (isEndOfTagSection(c)) {
+            this.cbs.onopentagname(this.sectionStart, this.index);
+            this.sectionStart = -1;
+            this.state = State.BeforeAttributeName;
+            this.stateBeforeAttributeName(c);
+        }
+    }
+    stateBeforeClosingTagName(c) {
+        if (isWhitespace(c)) {
+            // Ignore
+        }
+        else if (c === CharCodes.Gt) {
+            this.state = State.Text;
+        }
+        else {
+            this.state = this.isTagStartChar(c)
+                ? State.InClosingTagName
+                : State.InSpecialComment;
+            this.sectionStart = this.index;
+        }
+    }
+    stateInClosingTagName(c) {
+        if (c === CharCodes.Gt || isWhitespace(c)) {
+            this.cbs.onclosetag(this.sectionStart, this.index);
+            this.sectionStart = -1;
+            this.state = State.AfterClosingTagName;
+            this.stateAfterClosingTagName(c);
+        }
+    }
+    stateAfterClosingTagName(c) {
+        // Skip everything until ">"
+        if (c === CharCodes.Gt || this.fastForwardTo(CharCodes.Gt)) {
+            this.state = State.Text;
+            this.sectionStart = this.index + 1;
+        }
+    }
+    stateBeforeAttributeName(c) {
+        if (c === CharCodes.Gt) {
+            this.cbs.onopentagend(this.index);
+            if (this.isSpecial) {
+                this.state = State.InSpecialTag;
+                this.sequenceIndex = 0;
+            }
+            else {
+                this.state = State.Text;
+            }
+            this.sectionStart = this.index + 1;
+        }
+        else if (c === CharCodes.Slash) {
+            this.state = State.InSelfClosingTag;
+        }
+        else if (!isWhitespace(c)) {
+            this.state = State.InAttributeName;
+            this.sectionStart = this.index;
+        }
+    }
+    stateInSelfClosingTag(c) {
+        if (c === CharCodes.Gt) {
+            this.cbs.onselfclosingtag(this.index);
+            this.state = State.Text;
+            this.sectionStart = this.index + 1;
+            this.isSpecial = false; // Reset special state, in case of self-closing special tags
+        }
+        else if (!isWhitespace(c)) {
+            this.state = State.BeforeAttributeName;
+            this.stateBeforeAttributeName(c);
+        }
+    }
+    stateInAttributeName(c) {
+        if (c === CharCodes.Eq || isEndOfTagSection(c)) {
+            this.cbs.onattribname(this.sectionStart, this.index);
+            this.sectionStart = this.index;
+            this.state = State.AfterAttributeName;
+            this.stateAfterAttributeName(c);
+        }
+    }
+    stateAfterAttributeName(c) {
+        if (c === CharCodes.Eq) {
+            this.state = State.BeforeAttributeValue;
+        }
+        else if (c === CharCodes.Slash || c === CharCodes.Gt) {
+            this.cbs.onattribend(QuoteType.NoValue, this.sectionStart);
+            this.sectionStart = -1;
+            this.state = State.BeforeAttributeName;
+            this.stateBeforeAttributeName(c);
+        }
+        else if (!isWhitespace(c)) {
+            this.cbs.onattribend(QuoteType.NoValue, this.sectionStart);
+            this.state = State.InAttributeName;
+            this.sectionStart = this.index;
+        }
+    }
+    stateBeforeAttributeValue(c) {
+        if (c === CharCodes.DoubleQuote) {
+            this.state = State.InAttributeValueDq;
+            this.sectionStart = this.index + 1;
+        }
+        else if (c === CharCodes.SingleQuote) {
+            this.state = State.InAttributeValueSq;
+            this.sectionStart = this.index + 1;
+        }
+        else if (!isWhitespace(c)) {
+            this.sectionStart = this.index;
+            this.state = State.InAttributeValueNq;
+            this.stateInAttributeValueNoQuotes(c); // Reconsume token
+        }
+    }
+    handleInAttributeValue(c, quote) {
+        if (c === quote ||
+            (!this.decodeEntities && this.fastForwardTo(quote))) {
+            this.cbs.onattribdata(this.sectionStart, this.index);
+            this.sectionStart = -1;
+            this.cbs.onattribend(quote === CharCodes.DoubleQuote
+                ? QuoteType.Double
+                : QuoteType.Single, this.index + 1);
+            this.state = State.BeforeAttributeName;
+        }
+        else if (this.decodeEntities && c === CharCodes.Amp) {
+            this.startEntity();
+        }
+    }
+    stateInAttributeValueDoubleQuotes(c) {
+        this.handleInAttributeValue(c, CharCodes.DoubleQuote);
+    }
+    stateInAttributeValueSingleQuotes(c) {
+        this.handleInAttributeValue(c, CharCodes.SingleQuote);
+    }
+    stateInAttributeValueNoQuotes(c) {
+        if (isWhitespace(c) || c === CharCodes.Gt) {
+            this.cbs.onattribdata(this.sectionStart, this.index);
+            this.sectionStart = -1;
+            this.cbs.onattribend(QuoteType.Unquoted, this.index);
+            this.state = State.BeforeAttributeName;
+            this.stateBeforeAttributeName(c);
+        }
+        else if (this.decodeEntities && c === CharCodes.Amp) {
+            this.startEntity();
+        }
+    }
+    stateBeforeDeclaration(c) {
+        if (c === CharCodes.OpeningSquareBracket) {
+            this.state = State.CDATASequence;
+            this.sequenceIndex = 0;
+        }
+        else {
+            this.state =
+                c === CharCodes.Dash
+                    ? State.BeforeComment
+                    : State.InDeclaration;
+        }
+    }
+    stateInDeclaration(c) {
+        if (c === CharCodes.Gt || this.fastForwardTo(CharCodes.Gt)) {
+            this.cbs.ondeclaration(this.sectionStart, this.index);
+            this.state = State.Text;
+            this.sectionStart = this.index + 1;
+        }
+    }
+    stateInProcessingInstruction(c) {
+        if (c === CharCodes.Gt || this.fastForwardTo(CharCodes.Gt)) {
+            this.cbs.onprocessinginstruction(this.sectionStart, this.index);
+            this.state = State.Text;
+            this.sectionStart = this.index + 1;
+        }
+    }
+    stateBeforeComment(c) {
+        if (c === CharCodes.Dash) {
+            this.state = State.InCommentLike;
+            this.currentSequence = Sequences.CommentEnd;
+            // Allow short comments (eg. <!-->)
+            this.sequenceIndex = 2;
+            this.sectionStart = this.index + 1;
+        }
+        else {
+            this.state = State.InDeclaration;
+        }
+    }
+    stateInSpecialComment(c) {
+        if (c === CharCodes.Gt || this.fastForwardTo(CharCodes.Gt)) {
+            this.cbs.oncomment(this.sectionStart, this.index, 0);
+            this.state = State.Text;
+            this.sectionStart = this.index + 1;
+        }
+    }
+    stateBeforeSpecialS(c) {
+        const lower = c | 0x20;
+        if (lower === Sequences.ScriptEnd[3]) {
+            this.startSpecial(Sequences.ScriptEnd, 4);
+        }
+        else if (lower === Sequences.StyleEnd[3]) {
+            this.startSpecial(Sequences.StyleEnd, 4);
+        }
+        else {
+            this.state = State.InTagName;
+            this.stateInTagName(c); // Consume the token again
+        }
+    }
+    stateBeforeSpecialT(c) {
+        const lower = c | 0x20;
+        switch (lower) {
+            case Sequences.TitleEnd[3]: {
+                this.startSpecial(Sequences.TitleEnd, 4);
+                break;
+            }
+            case Sequences.TextareaEnd[3]: {
+                this.startSpecial(Sequences.TextareaEnd, 4);
+                break;
+            }
+            case Sequences.XmpEnd[3]: {
+                this.startSpecial(Sequences.XmpEnd, 4);
+                break;
+            }
+            default: {
+                this.state = State.InTagName;
+                this.stateInTagName(c); // Consume the token again
+            }
+        }
+    }
+    startEntity() {
+        this.baseState = this.state;
+        this.state = State.InEntity;
+        this.entityStart = this.index;
+        this.entityDecoder.startEntity(this.xmlMode
+            ? decode_1.DecodingMode.Strict
+            : this.baseState === State.Text ||
+                this.baseState === State.InSpecialTag
+                ? decode_1.DecodingMode.Legacy
+                : decode_1.DecodingMode.Attribute);
+    }
+    stateInEntity() {
+        const indexInBuffer = this.index - this.offset;
+        const length = this.entityDecoder.write(this.buffer, indexInBuffer);
+        // If `length` is positive, we are done with the entity.
+        if (length >= 0) {
+            this.state = this.baseState;
+            if (length === 0) {
+                this.index -= 1;
+            }
+        }
+        else {
+            if (indexInBuffer < this.buffer.length &&
+                this.buffer.charCodeAt(indexInBuffer) === CharCodes.Amp) {
+                this.state = this.baseState;
+                this.index -= 1;
+                return;
+            }
+            // Mark buffer as consumed.
+            this.index = this.offset + this.buffer.length - 1;
+        }
+    }
+    /**
+     * Remove data that has already been consumed from the buffer.
+     */
+    cleanup() {
+        // If we are inside of text or attributes, emit what we already have.
+        if (this.running && this.sectionStart !== this.index) {
+            if (this.state === State.Text ||
+                (this.state === State.InSpecialTag && this.sequenceIndex === 0)) {
+                this.cbs.ontext(this.sectionStart, this.index);
+                this.sectionStart = this.index;
+            }
+            else if (this.state === State.InAttributeValueDq ||
+                this.state === State.InAttributeValueSq ||
+                this.state === State.InAttributeValueNq) {
+                this.cbs.onattribdata(this.sectionStart, this.index);
+                this.sectionStart = this.index;
+            }
+        }
+    }
+    shouldContinue() {
+        return this.index < this.buffer.length + this.offset && this.running;
+    }
+    /**
+     * Iterates through the buffer, calling the function corresponding to the current state.
+     *
+     * States that are more likely to be hit are higher up, as a performance improvement.
+     */
+    parse() {
+        while (this.shouldContinue()) {
+            const c = this.buffer.charCodeAt(this.index - this.offset);
+            switch (this.state) {
+                case State.Text: {
+                    this.stateText(c);
+                    break;
+                }
+                case State.SpecialStartSequence: {
+                    this.stateSpecialStartSequence(c);
+                    break;
+                }
+                case State.InSpecialTag: {
+                    this.stateInSpecialTag(c);
+                    break;
+                }
+                case State.CDATASequence: {
+                    this.stateCDATASequence(c);
+                    break;
+                }
+                case State.InAttributeValueDq: {
+                    this.stateInAttributeValueDoubleQuotes(c);
+                    break;
+                }
+                case State.InAttributeName: {
+                    this.stateInAttributeName(c);
+                    break;
+                }
+                case State.InCommentLike: {
+                    this.stateInCommentLike(c);
+                    break;
+                }
+                case State.InSpecialComment: {
+                    this.stateInSpecialComment(c);
+                    break;
+                }
+                case State.BeforeAttributeName: {
+                    this.stateBeforeAttributeName(c);
+                    break;
+                }
+                case State.InTagName: {
+                    this.stateInTagName(c);
+                    break;
+                }
+                case State.InClosingTagName: {
+                    this.stateInClosingTagName(c);
+                    break;
+                }
+                case State.BeforeTagName: {
+                    this.stateBeforeTagName(c);
+                    break;
+                }
+                case State.AfterAttributeName: {
+                    this.stateAfterAttributeName(c);
+                    break;
+                }
+                case State.InAttributeValueSq: {
+                    this.stateInAttributeValueSingleQuotes(c);
+                    break;
+                }
+                case State.BeforeAttributeValue: {
+                    this.stateBeforeAttributeValue(c);
+                    break;
+                }
+                case State.BeforeClosingTagName: {
+                    this.stateBeforeClosingTagName(c);
+                    break;
+                }
+                case State.AfterClosingTagName: {
+                    this.stateAfterClosingTagName(c);
+                    break;
+                }
+                case State.BeforeSpecialS: {
+                    this.stateBeforeSpecialS(c);
+                    break;
+                }
+                case State.BeforeSpecialT: {
+                    this.stateBeforeSpecialT(c);
+                    break;
+                }
+                case State.InAttributeValueNq: {
+                    this.stateInAttributeValueNoQuotes(c);
+                    break;
+                }
+                case State.InSelfClosingTag: {
+                    this.stateInSelfClosingTag(c);
+                    break;
+                }
+                case State.InDeclaration: {
+                    this.stateInDeclaration(c);
+                    break;
+                }
+                case State.BeforeDeclaration: {
+                    this.stateBeforeDeclaration(c);
+                    break;
+                }
+                case State.BeforeComment: {
+                    this.stateBeforeComment(c);
+                    break;
+                }
+                case State.InProcessingInstruction: {
+                    this.stateInProcessingInstruction(c);
+                    break;
+                }
+                case State.InEntity: {
+                    this.stateInEntity();
+                    break;
+                }
+            }
+            this.index++;
+        }
+        this.cleanup();
+    }
+    finish() {
+        if (this.state === State.InEntity) {
+            this.entityDecoder.end();
+            this.state = this.baseState;
+        }
+        this.handleTrailingData();
+        this.cbs.onend();
+    }
+    /** Handle any trailing data. */
+    handleTrailingData() {
+        const endIndex = this.buffer.length + this.offset;
+        // If there is no remaining data, we are done.
+        if (this.sectionStart >= endIndex) {
+            return;
+        }
+        if (this.state === State.InCommentLike) {
+            if (this.currentSequence === Sequences.CdataEnd) {
+                this.cbs.oncdata(this.sectionStart, endIndex, 0);
+            }
+            else {
+                this.cbs.oncomment(this.sectionStart, endIndex, 0);
+            }
+        }
+        else if (this.state === State.InTagName ||
+            this.state === State.BeforeAttributeName ||
+            this.state === State.BeforeAttributeValue ||
+            this.state === State.AfterAttributeName ||
+            this.state === State.InAttributeName ||
+            this.state === State.InAttributeValueSq ||
+            this.state === State.InAttributeValueDq ||
+            this.state === State.InAttributeValueNq ||
+            this.state === State.InClosingTagName) {
+            /*
+             * If we are currently in an opening or closing tag, us not calling the
+             * respective callback signals that the tag should be ignored.
+             */
+        }
+        else {
+            this.cbs.ontext(this.sectionStart, endIndex);
+        }
+    }
+    emitCodePoint(cp, consumed) {
+        if (this.baseState !== State.Text &&
+            this.baseState !== State.InSpecialTag) {
+            if (this.sectionStart < this.entityStart) {
+                this.cbs.onattribdata(this.sectionStart, this.entityStart);
+            }
+            this.sectionStart = this.entityStart + consumed;
+            this.index = this.sectionStart - 1;
+            this.cbs.onattribentity(cp);
+        }
+        else {
+            if (this.sectionStart < this.entityStart) {
+                this.cbs.ontext(this.sectionStart, this.entityStart);
+            }
+            this.sectionStart = this.entityStart + consumed;
+            this.index = this.sectionStart - 1;
+            this.cbs.ontextentity(cp, this.sectionStart);
+        }
+    }
+}
+exports["default"] = Tokenizer;
+//# sourceMappingURL=Tokenizer.js.map
+
+/***/ }),
+
+/***/ 42:
+/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
+
+"use strict";
+
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.DomUtils = exports.getFeed = exports.ElementType = exports.QuoteType = exports.Tokenizer = exports.DefaultHandler = exports.DomHandler = exports.Parser = void 0;
+exports.parseDocument = parseDocument;
+exports.parseDOM = parseDOM;
+exports.createDocumentStream = createDocumentStream;
+exports.createDomStream = createDomStream;
+exports.parseFeed = parseFeed;
+const Parser_js_1 = __nccwpck_require__(1821);
+var Parser_js_2 = __nccwpck_require__(1821);
+Object.defineProperty(exports, "Parser", ({ enumerable: true, get: function () { return Parser_js_2.Parser; } }));
+const domhandler_1 = __nccwpck_require__(4038);
+var domhandler_2 = __nccwpck_require__(4038);
+Object.defineProperty(exports, "DomHandler", ({ enumerable: true, get: function () { return domhandler_2.DomHandler; } }));
+// Old name for DomHandler
+Object.defineProperty(exports, "DefaultHandler", ({ enumerable: true, get: function () { return domhandler_2.DomHandler; } }));
+// Helper methods
+/**
+ * Parses the data, returns the resulting document.
+ *
+ * @param data The data that should be parsed.
+ * @param options Optional options for the parser and DOM handler.
+ */
+function parseDocument(data, options) {
+    const handler = new domhandler_1.DomHandler(undefined, options);
+    new Parser_js_1.Parser(handler, options).end(data);
+    return handler.root;
+}
+/**
+ * Parses data, returns an array of the root nodes.
+ *
+ * Note that the root nodes still have a `Document` node as their parent.
+ * Use `parseDocument` to get the `Document` node instead.
+ *
+ * @param data The data that should be parsed.
+ * @param options Optional options for the parser and DOM handler.
+ * @deprecated Use `parseDocument` instead.
+ */
+function parseDOM(data, options) {
+    return parseDocument(data, options).children;
+}
+/**
+ * Creates a parser instance, with an attached DOM handler.
+ *
+ * @param callback A callback that will be called once parsing has been completed, with the resulting document.
+ * @param options Optional options for the parser and DOM handler.
+ * @param elementCallback An optional callback that will be called every time a tag has been completed inside of the DOM.
+ */
+function createDocumentStream(callback, options, elementCallback) {
+    const handler = new domhandler_1.DomHandler((error) => callback(error, handler.root), options, elementCallback);
+    return new Parser_js_1.Parser(handler, options);
+}
+/**
+ * Creates a parser instance, with an attached DOM handler.
+ *
+ * @param callback A callback that will be called once parsing has been completed, with an array of root nodes.
+ * @param options Optional options for the parser and DOM handler.
+ * @param elementCallback An optional callback that will be called every time a tag has been completed inside of the DOM.
+ * @deprecated Use `createDocumentStream` instead.
+ */
+function createDomStream(callback, options, elementCallback) {
+    const handler = new domhandler_1.DomHandler(callback, options, elementCallback);
+    return new Parser_js_1.Parser(handler, options);
+}
+var Tokenizer_js_1 = __nccwpck_require__(5001);
+Object.defineProperty(exports, "Tokenizer", ({ enumerable: true, get: function () { return __importDefault(Tokenizer_js_1).default; } }));
+Object.defineProperty(exports, "QuoteType", ({ enumerable: true, get: function () { return Tokenizer_js_1.QuoteType; } }));
+/*
+ * All of the following exports exist for backwards-compatibility.
+ * They should probably be removed eventually.
+ */
+exports.ElementType = __importStar(__nccwpck_require__(3944));
+const domutils_1 = __nccwpck_require__(1754);
+var domutils_2 = __nccwpck_require__(1754);
+Object.defineProperty(exports, "getFeed", ({ enumerable: true, get: function () { return domutils_2.getFeed; } }));
+const parseFeedDefaultOptions = { xmlMode: true };
+/**
+ * Parse a feed.
+ *
+ * @param feed The feed that should be parsed, as a string.
+ * @param options Optionally, options for parsing. When using this, you should set `xmlMode` to `true`.
+ */
+function parseFeed(feed, options = parseFeedDefaultOptions) {
+    return (0, domutils_1.getFeed)(parseDOM(feed, options));
+}
+exports.DomUtils = __importStar(__nccwpck_require__(1754));
+//# sourceMappingURL=index.js.map
+
+/***/ }),
+
+/***/ 1398:
+/***/ ((__unused_webpack_module, exports) => {
+
+"use strict";
+
+// Adapted from https://github.com/mathiasbynens/he/blob/36afe179392226cf1b6ccdb16ebbb7a5a844d93a/src/he.js#L106-L134
+var _a;
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.fromCodePoint = void 0;
+exports.replaceCodePoint = replaceCodePoint;
+exports.decodeCodePoint = decodeCodePoint;
+const decodeMap = new Map([
+    [0, 65533],
+    // C1 Unicode control character reference replacements
+    [128, 8364],
+    [130, 8218],
+    [131, 402],
+    [132, 8222],
+    [133, 8230],
+    [134, 8224],
+    [135, 8225],
+    [136, 710],
+    [137, 8240],
+    [138, 352],
+    [139, 8249],
+    [140, 338],
+    [142, 381],
+    [145, 8216],
+    [146, 8217],
+    [147, 8220],
+    [148, 8221],
+    [149, 8226],
+    [150, 8211],
+    [151, 8212],
+    [152, 732],
+    [153, 8482],
+    [154, 353],
+    [155, 8250],
+    [156, 339],
+    [158, 382],
+    [159, 376],
+]);
+/**
+ * Polyfill for `String.fromCodePoint`. It is used to create a string from a Unicode code point.
+ */
+exports.fromCodePoint = 
+// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition, n/no-unsupported-features/es-builtins
+(_a = String.fromCodePoint) !== null && _a !== void 0 ? _a : ((codePoint) => {
+    let output = "";
+    if (codePoint > 65535) {
+        codePoint -= 65536;
+        output += String.fromCharCode(((codePoint >>> 10) & 1023) | 55296);
+        codePoint = 56320 | (codePoint & 1023);
+    }
+    output += String.fromCharCode(codePoint);
+    return output;
+});
+/**
+ * Replace the given code point with a replacement character if it is a
+ * surrogate or is outside the valid range. Otherwise return the code
+ * point unchanged.
+ */
+function replaceCodePoint(codePoint) {
+    var _a;
+    if ((codePoint >= 55296 && codePoint <= 57343) ||
+        codePoint > 1114111) {
+        return 65533;
+    }
+    return (_a = decodeMap.get(codePoint)) !== null && _a !== void 0 ? _a : codePoint;
+}
+/**
+ * Replace the code point if relevant, then convert it to a string.
+ *
+ * @deprecated Use `fromCodePoint(replaceCodePoint(codePoint))` instead.
+ * @param codePoint The code point to decode.
+ * @returns The decoded code point.
+ */
+function decodeCodePoint(codePoint) {
+    return (0, exports.fromCodePoint)(replaceCodePoint(codePoint));
+}
+//# sourceMappingURL=decode-codepoint.js.map
+
+/***/ }),
+
+/***/ 1678:
+/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.xmlDecodeTree = exports.htmlDecodeTree = exports.replaceCodePoint = exports.fromCodePoint = exports.decodeCodePoint = exports.EntityDecoder = exports.DecodingMode = void 0;
+exports.determineBranch = determineBranch;
+exports.decodeHTML = decodeHTML;
+exports.decodeHTMLAttribute = decodeHTMLAttribute;
+exports.decodeHTMLStrict = decodeHTMLStrict;
+exports.decodeXML = decodeXML;
+const decode_codepoint_js_1 = __nccwpck_require__(1398);
+const decode_data_html_js_1 = __nccwpck_require__(8942);
+const decode_data_xml_js_1 = __nccwpck_require__(6217);
+const bin_trie_flags_js_1 = __nccwpck_require__(8069);
+var CharCodes;
+(function (CharCodes) {
+    CharCodes[CharCodes["NUM"] = 35] = "NUM";
+    CharCodes[CharCodes["SEMI"] = 59] = "SEMI";
+    CharCodes[CharCodes["EQUALS"] = 61] = "EQUALS";
+    CharCodes[CharCodes["ZERO"] = 48] = "ZERO";
+    CharCodes[CharCodes["NINE"] = 57] = "NINE";
+    CharCodes[CharCodes["LOWER_A"] = 97] = "LOWER_A";
+    CharCodes[CharCodes["LOWER_F"] = 102] = "LOWER_F";
+    CharCodes[CharCodes["LOWER_X"] = 120] = "LOWER_X";
+    CharCodes[CharCodes["LOWER_Z"] = 122] = "LOWER_Z";
+    CharCodes[CharCodes["UPPER_A"] = 65] = "UPPER_A";
+    CharCodes[CharCodes["UPPER_F"] = 70] = "UPPER_F";
+    CharCodes[CharCodes["UPPER_Z"] = 90] = "UPPER_Z";
+})(CharCodes || (CharCodes = {}));
+/** Bit that needs to be set to convert an upper case ASCII character to lower case */
+const TO_LOWER_BIT = 32;
+function isNumber(code) {
+    return code >= CharCodes.ZERO && code <= CharCodes.NINE;
+}
+function isHexadecimalCharacter(code) {
+    return ((code >= CharCodes.UPPER_A && code <= CharCodes.UPPER_F) ||
+        (code >= CharCodes.LOWER_A && code <= CharCodes.LOWER_F));
+}
+function isAsciiAlphaNumeric(code) {
+    return ((code >= CharCodes.UPPER_A && code <= CharCodes.UPPER_Z) ||
+        (code >= CharCodes.LOWER_A && code <= CharCodes.LOWER_Z) ||
+        isNumber(code));
+}
+/**
+ * Checks if the given character is a valid end character for an entity in an attribute.
+ *
+ * Attribute values that aren't terminated properly aren't parsed, and shouldn't lead to a parser error.
+ * See the example in https://html.spec.whatwg.org/multipage/parsing.html#named-character-reference-state
+ */
+function isEntityInAttributeInvalidEnd(code) {
+    return code === CharCodes.EQUALS || isAsciiAlphaNumeric(code);
+}
+var EntityDecoderState;
+(function (EntityDecoderState) {
+    EntityDecoderState[EntityDecoderState["EntityStart"] = 0] = "EntityStart";
+    EntityDecoderState[EntityDecoderState["NumericStart"] = 1] = "NumericStart";
+    EntityDecoderState[EntityDecoderState["NumericDecimal"] = 2] = "NumericDecimal";
+    EntityDecoderState[EntityDecoderState["NumericHex"] = 3] = "NumericHex";
+    EntityDecoderState[EntityDecoderState["NamedEntity"] = 4] = "NamedEntity";
+})(EntityDecoderState || (EntityDecoderState = {}));
+var DecodingMode;
+(function (DecodingMode) {
+    /** Entities in text nodes that can end with any character. */
+    DecodingMode[DecodingMode["Legacy"] = 0] = "Legacy";
+    /** Only allow entities terminated with a semicolon. */
+    DecodingMode[DecodingMode["Strict"] = 1] = "Strict";
+    /** Entities in attributes have limitations on ending characters. */
+    DecodingMode[DecodingMode["Attribute"] = 2] = "Attribute";
+})(DecodingMode || (exports.DecodingMode = DecodingMode = {}));
+/**
+ * Token decoder with support of writing partial entities.
+ */
+class EntityDecoder {
+    constructor(
+    /** The tree used to decode entities. */
+    // biome-ignore lint/correctness/noUnusedPrivateClassMembers: False positive
+    decodeTree, 
+    /**
+     * The function that is called when a codepoint is decoded.
+     *
+     * For multi-byte named entities, this will be called multiple times,
+     * with the second codepoint, and the same `consumed` value.
+     *
+     * @param codepoint The decoded codepoint.
+     * @param consumed The number of bytes consumed by the decoder.
+     */
+    emitCodePoint, 
+    /** An object that is used to produce errors. */
+    errors) {
+        this.decodeTree = decodeTree;
+        this.emitCodePoint = emitCodePoint;
+        this.errors = errors;
+        /** The current state of the decoder. */
+        this.state = EntityDecoderState.EntityStart;
+        /** Characters that were consumed while parsing an entity. */
+        this.consumed = 1;
+        /**
+         * The result of the entity.
+         *
+         * Either the result index of a numeric entity, or the codepoint of a
+         * numeric entity.
+         */
+        this.result = 0;
+        /** The current index in the decode tree. */
+        this.treeIndex = 0;
+        /** The number of characters that were consumed in excess. */
+        this.excess = 1;
+        /** The mode in which the decoder is operating. */
+        this.decodeMode = DecodingMode.Strict;
+        /** The number of characters that have been consumed in the current run. */
+        this.runConsumed = 0;
+    }
+    /** Resets the instance to make it reusable. */
+    startEntity(decodeMode) {
+        this.decodeMode = decodeMode;
+        this.state = EntityDecoderState.EntityStart;
+        this.result = 0;
+        this.treeIndex = 0;
+        this.excess = 1;
+        this.consumed = 1;
+        this.runConsumed = 0;
+    }
+    /**
+     * Write an entity to the decoder. This can be called multiple times with partial entities.
+     * If the entity is incomplete, the decoder will return -1.
+     *
+     * Mirrors the implementation of `getDecoder`, but with the ability to stop decoding if the
+     * entity is incomplete, and resume when the next string is written.
+     *
+     * @param input The string containing the entity (or a continuation of the entity).
+     * @param offset The offset at which the entity begins. Should be 0 if this is not the first call.
+     * @returns The number of characters that were consumed, or -1 if the entity is incomplete.
+     */
+    write(input, offset) {
+        switch (this.state) {
+            case EntityDecoderState.EntityStart: {
+                if (input.charCodeAt(offset) === CharCodes.NUM) {
+                    this.state = EntityDecoderState.NumericStart;
+                    this.consumed += 1;
+                    return this.stateNumericStart(input, offset + 1);
+                }
+                this.state = EntityDecoderState.NamedEntity;
+                return this.stateNamedEntity(input, offset);
+            }
+            case EntityDecoderState.NumericStart: {
+                return this.stateNumericStart(input, offset);
+            }
+            case EntityDecoderState.NumericDecimal: {
+                return this.stateNumericDecimal(input, offset);
+            }
+            case EntityDecoderState.NumericHex: {
+                return this.stateNumericHex(input, offset);
+            }
+            case EntityDecoderState.NamedEntity: {
+                return this.stateNamedEntity(input, offset);
+            }
+        }
+    }
+    /**
+     * Switches between the numeric decimal and hexadecimal states.
+     *
+     * Equivalent to the `Numeric character reference state` in the HTML spec.
+     *
+     * @param input The string containing the entity (or a continuation of the entity).
+     * @param offset The current offset.
+     * @returns The number of characters that were consumed, or -1 if the entity is incomplete.
+     */
+    stateNumericStart(input, offset) {
+        if (offset >= input.length) {
+            return -1;
+        }
+        if ((input.charCodeAt(offset) | TO_LOWER_BIT) === CharCodes.LOWER_X) {
+            this.state = EntityDecoderState.NumericHex;
+            this.consumed += 1;
+            return this.stateNumericHex(input, offset + 1);
+        }
+        this.state = EntityDecoderState.NumericDecimal;
+        return this.stateNumericDecimal(input, offset);
+    }
+    /**
+     * Parses a hexadecimal numeric entity.
+     *
+     * Equivalent to the `Hexademical character reference state` in the HTML spec.
+     *
+     * @param input The string containing the entity (or a continuation of the entity).
+     * @param offset The current offset.
+     * @returns The number of characters that were consumed, or -1 if the entity is incomplete.
+     */
+    stateNumericHex(input, offset) {
+        while (offset < input.length) {
+            const char = input.charCodeAt(offset);
+            if (isNumber(char) || isHexadecimalCharacter(char)) {
+                // Convert hex digit to value (0-15); 'a'/'A' -> 10.
+                const digit = char <= CharCodes.NINE
+                    ? char - CharCodes.ZERO
+                    : (char | TO_LOWER_BIT) - CharCodes.LOWER_A + 10;
+                this.result = this.result * 16 + digit;
+                this.consumed++;
+                offset++;
+            }
+            else {
+                return this.emitNumericEntity(char, 3);
+            }
+        }
+        return -1; // Incomplete entity
+    }
+    /**
+     * Parses a decimal numeric entity.
+     *
+     * Equivalent to the `Decimal character reference state` in the HTML spec.
+     *
+     * @param input The string containing the entity (or a continuation of the entity).
+     * @param offset The current offset.
+     * @returns The number of characters that were consumed, or -1 if the entity is incomplete.
+     */
+    stateNumericDecimal(input, offset) {
+        while (offset < input.length) {
+            const char = input.charCodeAt(offset);
+            if (isNumber(char)) {
+                this.result = this.result * 10 + (char - CharCodes.ZERO);
+                this.consumed++;
+                offset++;
+            }
+            else {
+                return this.emitNumericEntity(char, 2);
+            }
+        }
+        return -1; // Incomplete entity
+    }
+    /**
+     * Validate and emit a numeric entity.
+     *
+     * Implements the logic from the `Hexademical character reference start
+     * state` and `Numeric character reference end state` in the HTML spec.
+     *
+     * @param lastCp The last code point of the entity. Used to see if the
+     *               entity was terminated with a semicolon.
+     * @param expectedLength The minimum number of characters that should be
+     *                       consumed. Used to validate that at least one digit
+     *                       was consumed.
+     * @returns The number of characters that were consumed.
+     */
+    emitNumericEntity(lastCp, expectedLength) {
+        var _a;
+        // Ensure we consumed at least one digit.
+        if (this.consumed <= expectedLength) {
+            (_a = this.errors) === null || _a === void 0 ? void 0 : _a.absenceOfDigitsInNumericCharacterReference(this.consumed);
+            return 0;
+        }
+        // Figure out if this is a legit end of the entity
+        if (lastCp === CharCodes.SEMI) {
+            this.consumed += 1;
+        }
+        else if (this.decodeMode === DecodingMode.Strict) {
+            return 0;
+        }
+        this.emitCodePoint((0, decode_codepoint_js_1.replaceCodePoint)(this.result), this.consumed);
+        if (this.errors) {
+            if (lastCp !== CharCodes.SEMI) {
+                this.errors.missingSemicolonAfterCharacterReference();
+            }
+            this.errors.validateNumericCharacterReference(this.result);
+        }
+        return this.consumed;
+    }
+    /**
+     * Parses a named entity.
+     *
+     * Equivalent to the `Named character reference state` in the HTML spec.
+     *
+     * @param input The string containing the entity (or a continuation of the entity).
+     * @param offset The current offset.
+     * @returns The number of characters that were consumed, or -1 if the entity is incomplete.
+     */
+    stateNamedEntity(input, offset) {
+        const { decodeTree } = this;
+        let current = decodeTree[this.treeIndex];
+        // The length is the number of bytes of the value, including the current byte.
+        let valueLength = (current & bin_trie_flags_js_1.BinTrieFlags.VALUE_LENGTH) >> 14;
+        while (offset < input.length) {
+            // Handle compact runs (possibly inline): valueLength == 0 and SEMI_REQUIRED bit set.
+            if (valueLength === 0 && (current & bin_trie_flags_js_1.BinTrieFlags.FLAG13) !== 0) {
+                const runLength = (current & bin_trie_flags_js_1.BinTrieFlags.BRANCH_LENGTH) >> 7; /* 2..63 */
+                // If we are starting a run, check the first char.
+                if (this.runConsumed === 0) {
+                    const firstChar = current & bin_trie_flags_js_1.BinTrieFlags.JUMP_TABLE;
+                    if (input.charCodeAt(offset) !== firstChar) {
+                        return this.result === 0
+                            ? 0
+                            : this.emitNotTerminatedNamedEntity();
+                    }
+                    offset++;
+                    this.excess++;
+                    this.runConsumed++;
+                }
+                // Check remaining characters in the run.
+                while (this.runConsumed < runLength) {
+                    if (offset >= input.length) {
+                        return -1;
+                    }
+                    const charIndexInPacked = this.runConsumed - 1;
+                    const packedWord = decodeTree[this.treeIndex + 1 + (charIndexInPacked >> 1)];
+                    const expectedChar = charIndexInPacked % 2 === 0
+                        ? packedWord & 0xff
+                        : (packedWord >> 8) & 0xff;
+                    if (input.charCodeAt(offset) !== expectedChar) {
+                        this.runConsumed = 0;
+                        return this.result === 0
+                            ? 0
+                            : this.emitNotTerminatedNamedEntity();
+                    }
+                    offset++;
+                    this.excess++;
+                    this.runConsumed++;
+                }
+                this.runConsumed = 0;
+                this.treeIndex += 1 + (runLength >> 1);
+                current = decodeTree[this.treeIndex];
+                valueLength = (current & bin_trie_flags_js_1.BinTrieFlags.VALUE_LENGTH) >> 14;
+            }
+            if (offset >= input.length)
+                break;
+            const char = input.charCodeAt(offset);
+            /*
+             * Implicit semicolon handling for nodes that require a semicolon but
+             * don't have an explicit ';' branch stored in the trie. If we have
+             * a value on the current node, it requires a semicolon, and the
+             * current input character is a semicolon, emit the entity using the
+             * current node (without descending further).
+             */
+            if (char === CharCodes.SEMI &&
+                valueLength !== 0 &&
+                (current & bin_trie_flags_js_1.BinTrieFlags.FLAG13) !== 0) {
+                return this.emitNamedEntityData(this.treeIndex, valueLength, this.consumed + this.excess);
+            }
+            this.treeIndex = determineBranch(decodeTree, current, this.treeIndex + Math.max(1, valueLength), char);
+            if (this.treeIndex < 0) {
+                return this.result === 0 ||
+                    // If we are parsing an attribute
+                    (this.decodeMode === DecodingMode.Attribute &&
+                        // We shouldn't have consumed any characters after the entity,
+                        (valueLength === 0 ||
+                            // And there should be no invalid characters.
+                            isEntityInAttributeInvalidEnd(char)))
+                    ? 0
+                    : this.emitNotTerminatedNamedEntity();
+            }
+            current = decodeTree[this.treeIndex];
+            valueLength = (current & bin_trie_flags_js_1.BinTrieFlags.VALUE_LENGTH) >> 14;
+            // If the branch is a value, store it and continue
+            if (valueLength !== 0) {
+                // If the entity is terminated by a semicolon, we are done.
+                if (char === CharCodes.SEMI) {
+                    return this.emitNamedEntityData(this.treeIndex, valueLength, this.consumed + this.excess);
+                }
+                // If we encounter a non-terminated (legacy) entity while parsing strictly, then ignore it.
+                if (this.decodeMode !== DecodingMode.Strict &&
+                    (current & bin_trie_flags_js_1.BinTrieFlags.FLAG13) === 0) {
+                    this.result = this.treeIndex;
+                    this.consumed += this.excess;
+                    this.excess = 0;
+                }
+            }
+            // Increment offset & excess for next iteration
+            offset++;
+            this.excess++;
         }
         return -1;
     }
-    clearBackTo(tagNames, targetNS) {
-        const idx = this._indexOfTagNames(tagNames, targetNS);
-        this.shortenToLength(idx + 1);
-    }
-    clearBackToTableContext() {
-        this.clearBackTo(TABLE_CONTEXT, html_js_1.NS.HTML);
-    }
-    clearBackToTableBodyContext() {
-        this.clearBackTo(TABLE_BODY_CONTEXT, html_js_1.NS.HTML);
-    }
-    clearBackToTableRowContext() {
-        this.clearBackTo(TABLE_ROW_CONTEXT, html_js_1.NS.HTML);
-    }
-    remove(element) {
-        const idx = this._indexOf(element);
-        if (idx >= 0) {
-            if (idx === this.stackTop) {
-                this.pop();
-            }
-            else {
-                this.items.splice(idx, 1);
-                this.tagIDs.splice(idx, 1);
-                this.stackTop--;
-                this._updateCurrentElement();
-                this.handler.onItemPop(element, false);
-            }
-        }
-    }
-    //Search
-    tryPeekProperlyNestedBodyElement() {
-        //Properly nested <body> element (should be second element in stack).
-        return this.stackTop >= 1 && this.tagIDs[1] === html_js_1.TAG_ID.BODY ? this.items[1] : null;
-    }
-    contains(element) {
-        return this._indexOf(element) > -1;
-    }
-    getCommonAncestor(element) {
-        const elementIdx = this._indexOf(element) - 1;
-        return elementIdx >= 0 ? this.items[elementIdx] : null;
-    }
-    isRootHtmlElementCurrent() {
-        return this.stackTop === 0 && this.tagIDs[0] === html_js_1.TAG_ID.HTML;
-    }
-    //Element in scope
-    hasInScope(tagName) {
-        for (let i = this.stackTop; i >= 0; i--) {
-            const tn = this.tagIDs[i];
-            const ns = this.treeAdapter.getNamespaceURI(this.items[i]);
-            if (tn === tagName && ns === html_js_1.NS.HTML) {
-                return true;
-            }
-            if (SCOPING_ELEMENT_NS.get(tn) === ns) {
-                return false;
-            }
-        }
-        return true;
-    }
-    hasNumberedHeaderInScope() {
-        for (let i = this.stackTop; i >= 0; i--) {
-            const tn = this.tagIDs[i];
-            const ns = this.treeAdapter.getNamespaceURI(this.items[i]);
-            if ((0, html_js_1.isNumberedHeader)(tn) && ns === html_js_1.NS.HTML) {
-                return true;
-            }
-            if (SCOPING_ELEMENT_NS.get(tn) === ns) {
-                return false;
-            }
-        }
-        return true;
-    }
-    hasInListItemScope(tagName) {
-        for (let i = this.stackTop; i >= 0; i--) {
-            const tn = this.tagIDs[i];
-            const ns = this.treeAdapter.getNamespaceURI(this.items[i]);
-            if (tn === tagName && ns === html_js_1.NS.HTML) {
-                return true;
-            }
-            if (((tn === html_js_1.TAG_ID.UL || tn === html_js_1.TAG_ID.OL) && ns === html_js_1.NS.HTML) || SCOPING_ELEMENT_NS.get(tn) === ns) {
-                return false;
-            }
-        }
-        return true;
-    }
-    hasInButtonScope(tagName) {
-        for (let i = this.stackTop; i >= 0; i--) {
-            const tn = this.tagIDs[i];
-            const ns = this.treeAdapter.getNamespaceURI(this.items[i]);
-            if (tn === tagName && ns === html_js_1.NS.HTML) {
-                return true;
-            }
-            if ((tn === html_js_1.TAG_ID.BUTTON && ns === html_js_1.NS.HTML) || SCOPING_ELEMENT_NS.get(tn) === ns) {
-                return false;
-            }
-        }
-        return true;
-    }
-    hasInTableScope(tagName) {
-        for (let i = this.stackTop; i >= 0; i--) {
-            const tn = this.tagIDs[i];
-            const ns = this.treeAdapter.getNamespaceURI(this.items[i]);
-            if (ns !== html_js_1.NS.HTML) {
-                continue;
-            }
-            if (tn === tagName) {
-                return true;
-            }
-            if (tn === html_js_1.TAG_ID.TABLE || tn === html_js_1.TAG_ID.TEMPLATE || tn === html_js_1.TAG_ID.HTML) {
-                return false;
-            }
-        }
-        return true;
-    }
-    hasTableBodyContextInTableScope() {
-        for (let i = this.stackTop; i >= 0; i--) {
-            const tn = this.tagIDs[i];
-            const ns = this.treeAdapter.getNamespaceURI(this.items[i]);
-            if (ns !== html_js_1.NS.HTML) {
-                continue;
-            }
-            if (tn === html_js_1.TAG_ID.TBODY || tn === html_js_1.TAG_ID.THEAD || tn === html_js_1.TAG_ID.TFOOT) {
-                return true;
-            }
-            if (tn === html_js_1.TAG_ID.TABLE || tn === html_js_1.TAG_ID.HTML) {
-                return false;
-            }
-        }
-        return true;
-    }
-    hasInSelectScope(tagName) {
-        for (let i = this.stackTop; i >= 0; i--) {
-            const tn = this.tagIDs[i];
-            const ns = this.treeAdapter.getNamespaceURI(this.items[i]);
-            if (ns !== html_js_1.NS.HTML) {
-                continue;
-            }
-            if (tn === tagName) {
-                return true;
-            }
-            if (tn !== html_js_1.TAG_ID.OPTION && tn !== html_js_1.TAG_ID.OPTGROUP) {
-                return false;
-            }
-        }
-        return true;
-    }
-    //Implied end tags
-    generateImpliedEndTags() {
-        while (IMPLICIT_END_TAG_REQUIRED.has(this.currentTagId)) {
-            this.pop();
-        }
-    }
-    generateImpliedEndTagsThoroughly() {
-        while (IMPLICIT_END_TAG_REQUIRED_THOROUGHLY.has(this.currentTagId)) {
-            this.pop();
-        }
-    }
-    generateImpliedEndTagsWithExclusion(exclusionId) {
-        while (this.currentTagId !== exclusionId && IMPLICIT_END_TAG_REQUIRED_THOROUGHLY.has(this.currentTagId)) {
-            this.pop();
-        }
-    }
-}
-exports.OpenElementStack = OpenElementStack;
-//# sourceMappingURL=open-element-stack.js.map
-
-/***/ }),
-
-/***/ 3094:
-/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
-
-"use strict";
-
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.serializeOuter = exports.serialize = void 0;
-const html_js_1 = __nccwpck_require__(4625);
-const escape_js_1 = __nccwpck_require__(7654);
-const default_js_1 = __nccwpck_require__(153);
-// Sets
-const VOID_ELEMENTS = new Set([
-    html_js_1.TAG_NAMES.AREA,
-    html_js_1.TAG_NAMES.BASE,
-    html_js_1.TAG_NAMES.BASEFONT,
-    html_js_1.TAG_NAMES.BGSOUND,
-    html_js_1.TAG_NAMES.BR,
-    html_js_1.TAG_NAMES.COL,
-    html_js_1.TAG_NAMES.EMBED,
-    html_js_1.TAG_NAMES.FRAME,
-    html_js_1.TAG_NAMES.HR,
-    html_js_1.TAG_NAMES.IMG,
-    html_js_1.TAG_NAMES.INPUT,
-    html_js_1.TAG_NAMES.KEYGEN,
-    html_js_1.TAG_NAMES.LINK,
-    html_js_1.TAG_NAMES.META,
-    html_js_1.TAG_NAMES.PARAM,
-    html_js_1.TAG_NAMES.SOURCE,
-    html_js_1.TAG_NAMES.TRACK,
-    html_js_1.TAG_NAMES.WBR,
-]);
-function isVoidElement(node, options) {
-    return (options.treeAdapter.isElementNode(node) &&
-        options.treeAdapter.getNamespaceURI(node) === html_js_1.NS.HTML &&
-        VOID_ELEMENTS.has(options.treeAdapter.getTagName(node)));
-}
-const defaultOpts = { treeAdapter: default_js_1.defaultTreeAdapter, scriptingEnabled: true };
-/**
- * Serializes an AST node to an HTML string.
- *
- * @example
- *
- * ```js
- * const parse5 = require('parse5');
- *
- * const document = parse5.parse('<!DOCTYPE html><html><head></head><body>Hi there!</body></html>');
- *
- * // Serializes a document.
- * const html = parse5.serialize(document);
- *
- * // Serializes the <html> element content.
- * const str = parse5.serialize(document.childNodes[1]);
- *
- * console.log(str); //> '<head></head><body>Hi there!</body>'
- * ```
- *
- * @param node Node to serialize.
- * @param options Serialization options.
- */
-function serialize(node, options) {
-    const opts = Object.assign(Object.assign({}, defaultOpts), options);
-    if (isVoidElement(node, opts)) {
-        return '';
-    }
-    return serializeChildNodes(node, opts);
-}
-exports.serialize = serialize;
-/**
- * Serializes an AST element node to an HTML string, including the element node.
- *
- * @example
- *
- * ```js
- * const parse5 = require('parse5');
- *
- * const document = parse5.parseFragment('<div>Hello, <b>world</b>!</div>');
- *
- * // Serializes the <div> element.
- * const html = parse5.serializeOuter(document.childNodes[0]);
- *
- * console.log(str); //> '<div>Hello, <b>world</b>!</div>'
- * ```
- *
- * @param node Node to serialize.
- * @param options Serialization options.
- */
-function serializeOuter(node, options) {
-    const opts = Object.assign(Object.assign({}, defaultOpts), options);
-    return serializeNode(node, opts);
-}
-exports.serializeOuter = serializeOuter;
-function serializeChildNodes(parentNode, options) {
-    let html = '';
-    // Get container of the child nodes
-    const container = options.treeAdapter.isElementNode(parentNode) &&
-        options.treeAdapter.getTagName(parentNode) === html_js_1.TAG_NAMES.TEMPLATE &&
-        options.treeAdapter.getNamespaceURI(parentNode) === html_js_1.NS.HTML
-        ? options.treeAdapter.getTemplateContent(parentNode)
-        : parentNode;
-    const childNodes = options.treeAdapter.getChildNodes(container);
-    if (childNodes) {
-        for (const currentNode of childNodes) {
-            html += serializeNode(currentNode, options);
-        }
-    }
-    return html;
-}
-function serializeNode(node, options) {
-    if (options.treeAdapter.isElementNode(node)) {
-        return serializeElement(node, options);
-    }
-    if (options.treeAdapter.isTextNode(node)) {
-        return serializeTextNode(node, options);
-    }
-    if (options.treeAdapter.isCommentNode(node)) {
-        return serializeCommentNode(node, options);
-    }
-    if (options.treeAdapter.isDocumentTypeNode(node)) {
-        return serializeDocumentTypeNode(node, options);
-    }
-    // Return an empty string for unknown nodes
-    return '';
-}
-function serializeElement(node, options) {
-    const tn = options.treeAdapter.getTagName(node);
-    return `<${tn}${serializeAttributes(node, options)}>${isVoidElement(node, options) ? '' : `${serializeChildNodes(node, options)}</${tn}>`}`;
-}
-function serializeAttributes(node, { treeAdapter }) {
-    let html = '';
-    for (const attr of treeAdapter.getAttrList(node)) {
-        html += ' ';
-        if (!attr.namespace) {
-            html += attr.name;
-        }
-        else
-            switch (attr.namespace) {
-                case html_js_1.NS.XML: {
-                    html += `xml:${attr.name}`;
-                    break;
-                }
-                case html_js_1.NS.XMLNS: {
-                    if (attr.name !== 'xmlns') {
-                        html += 'xmlns:';
-                    }
-                    html += attr.name;
-                    break;
-                }
-                case html_js_1.NS.XLINK: {
-                    html += `xlink:${attr.name}`;
-                    break;
-                }
-                default: {
-                    html += `${attr.prefix}:${attr.name}`;
-                }
-            }
-        html += `="${(0, escape_js_1.escapeAttribute)(attr.value)}"`;
-    }
-    return html;
-}
-function serializeTextNode(node, options) {
-    const { treeAdapter } = options;
-    const content = treeAdapter.getTextNodeContent(node);
-    const parent = treeAdapter.getParentNode(node);
-    const parentTn = parent && treeAdapter.isElementNode(parent) && treeAdapter.getTagName(parent);
-    return parentTn &&
-        treeAdapter.getNamespaceURI(parent) === html_js_1.NS.HTML &&
-        (0, html_js_1.hasUnescapedText)(parentTn, options.scriptingEnabled)
-        ? content
-        : (0, escape_js_1.escapeText)(content);
-}
-function serializeCommentNode(node, { treeAdapter }) {
-    return `<!--${treeAdapter.getCommentNodeContent(node)}-->`;
-}
-function serializeDocumentTypeNode(node, { treeAdapter }) {
-    return `<!DOCTYPE ${treeAdapter.getDocumentTypeNodeName(node)}>`;
-}
-//# sourceMappingURL=index.js.map
-
-/***/ }),
-
-/***/ 1263:
-/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
-
-"use strict";
-
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.Tokenizer = exports.TokenizerMode = void 0;
-const preprocessor_js_1 = __nccwpck_require__(8245);
-const unicode_js_1 = __nccwpck_require__(6585);
-const token_js_1 = __nccwpck_require__(2517);
-const decode_js_1 = __nccwpck_require__(5107);
-const error_codes_js_1 = __nccwpck_require__(4215);
-const html_js_1 = __nccwpck_require__(4625);
-//C1 Unicode control character reference replacements
-const C1_CONTROLS_REFERENCE_REPLACEMENTS = new Map([
-    [0x80, 8364],
-    [0x82, 8218],
-    [0x83, 402],
-    [0x84, 8222],
-    [0x85, 8230],
-    [0x86, 8224],
-    [0x87, 8225],
-    [0x88, 710],
-    [0x89, 8240],
-    [0x8a, 352],
-    [0x8b, 8249],
-    [0x8c, 338],
-    [0x8e, 381],
-    [0x91, 8216],
-    [0x92, 8217],
-    [0x93, 8220],
-    [0x94, 8221],
-    [0x95, 8226],
-    [0x96, 8211],
-    [0x97, 8212],
-    [0x98, 732],
-    [0x99, 8482],
-    [0x9a, 353],
-    [0x9b, 8250],
-    [0x9c, 339],
-    [0x9e, 382],
-    [0x9f, 376],
-]);
-//States
-var State;
-(function (State) {
-    State[State["DATA"] = 0] = "DATA";
-    State[State["RCDATA"] = 1] = "RCDATA";
-    State[State["RAWTEXT"] = 2] = "RAWTEXT";
-    State[State["SCRIPT_DATA"] = 3] = "SCRIPT_DATA";
-    State[State["PLAINTEXT"] = 4] = "PLAINTEXT";
-    State[State["TAG_OPEN"] = 5] = "TAG_OPEN";
-    State[State["END_TAG_OPEN"] = 6] = "END_TAG_OPEN";
-    State[State["TAG_NAME"] = 7] = "TAG_NAME";
-    State[State["RCDATA_LESS_THAN_SIGN"] = 8] = "RCDATA_LESS_THAN_SIGN";
-    State[State["RCDATA_END_TAG_OPEN"] = 9] = "RCDATA_END_TAG_OPEN";
-    State[State["RCDATA_END_TAG_NAME"] = 10] = "RCDATA_END_TAG_NAME";
-    State[State["RAWTEXT_LESS_THAN_SIGN"] = 11] = "RAWTEXT_LESS_THAN_SIGN";
-    State[State["RAWTEXT_END_TAG_OPEN"] = 12] = "RAWTEXT_END_TAG_OPEN";
-    State[State["RAWTEXT_END_TAG_NAME"] = 13] = "RAWTEXT_END_TAG_NAME";
-    State[State["SCRIPT_DATA_LESS_THAN_SIGN"] = 14] = "SCRIPT_DATA_LESS_THAN_SIGN";
-    State[State["SCRIPT_DATA_END_TAG_OPEN"] = 15] = "SCRIPT_DATA_END_TAG_OPEN";
-    State[State["SCRIPT_DATA_END_TAG_NAME"] = 16] = "SCRIPT_DATA_END_TAG_NAME";
-    State[State["SCRIPT_DATA_ESCAPE_START"] = 17] = "SCRIPT_DATA_ESCAPE_START";
-    State[State["SCRIPT_DATA_ESCAPE_START_DASH"] = 18] = "SCRIPT_DATA_ESCAPE_START_DASH";
-    State[State["SCRIPT_DATA_ESCAPED"] = 19] = "SCRIPT_DATA_ESCAPED";
-    State[State["SCRIPT_DATA_ESCAPED_DASH"] = 20] = "SCRIPT_DATA_ESCAPED_DASH";
-    State[State["SCRIPT_DATA_ESCAPED_DASH_DASH"] = 21] = "SCRIPT_DATA_ESCAPED_DASH_DASH";
-    State[State["SCRIPT_DATA_ESCAPED_LESS_THAN_SIGN"] = 22] = "SCRIPT_DATA_ESCAPED_LESS_THAN_SIGN";
-    State[State["SCRIPT_DATA_ESCAPED_END_TAG_OPEN"] = 23] = "SCRIPT_DATA_ESCAPED_END_TAG_OPEN";
-    State[State["SCRIPT_DATA_ESCAPED_END_TAG_NAME"] = 24] = "SCRIPT_DATA_ESCAPED_END_TAG_NAME";
-    State[State["SCRIPT_DATA_DOUBLE_ESCAPE_START"] = 25] = "SCRIPT_DATA_DOUBLE_ESCAPE_START";
-    State[State["SCRIPT_DATA_DOUBLE_ESCAPED"] = 26] = "SCRIPT_DATA_DOUBLE_ESCAPED";
-    State[State["SCRIPT_DATA_DOUBLE_ESCAPED_DASH"] = 27] = "SCRIPT_DATA_DOUBLE_ESCAPED_DASH";
-    State[State["SCRIPT_DATA_DOUBLE_ESCAPED_DASH_DASH"] = 28] = "SCRIPT_DATA_DOUBLE_ESCAPED_DASH_DASH";
-    State[State["SCRIPT_DATA_DOUBLE_ESCAPED_LESS_THAN_SIGN"] = 29] = "SCRIPT_DATA_DOUBLE_ESCAPED_LESS_THAN_SIGN";
-    State[State["SCRIPT_DATA_DOUBLE_ESCAPE_END"] = 30] = "SCRIPT_DATA_DOUBLE_ESCAPE_END";
-    State[State["BEFORE_ATTRIBUTE_NAME"] = 31] = "BEFORE_ATTRIBUTE_NAME";
-    State[State["ATTRIBUTE_NAME"] = 32] = "ATTRIBUTE_NAME";
-    State[State["AFTER_ATTRIBUTE_NAME"] = 33] = "AFTER_ATTRIBUTE_NAME";
-    State[State["BEFORE_ATTRIBUTE_VALUE"] = 34] = "BEFORE_ATTRIBUTE_VALUE";
-    State[State["ATTRIBUTE_VALUE_DOUBLE_QUOTED"] = 35] = "ATTRIBUTE_VALUE_DOUBLE_QUOTED";
-    State[State["ATTRIBUTE_VALUE_SINGLE_QUOTED"] = 36] = "ATTRIBUTE_VALUE_SINGLE_QUOTED";
-    State[State["ATTRIBUTE_VALUE_UNQUOTED"] = 37] = "ATTRIBUTE_VALUE_UNQUOTED";
-    State[State["AFTER_ATTRIBUTE_VALUE_QUOTED"] = 38] = "AFTER_ATTRIBUTE_VALUE_QUOTED";
-    State[State["SELF_CLOSING_START_TAG"] = 39] = "SELF_CLOSING_START_TAG";
-    State[State["BOGUS_COMMENT"] = 40] = "BOGUS_COMMENT";
-    State[State["MARKUP_DECLARATION_OPEN"] = 41] = "MARKUP_DECLARATION_OPEN";
-    State[State["COMMENT_START"] = 42] = "COMMENT_START";
-    State[State["COMMENT_START_DASH"] = 43] = "COMMENT_START_DASH";
-    State[State["COMMENT"] = 44] = "COMMENT";
-    State[State["COMMENT_LESS_THAN_SIGN"] = 45] = "COMMENT_LESS_THAN_SIGN";
-    State[State["COMMENT_LESS_THAN_SIGN_BANG"] = 46] = "COMMENT_LESS_THAN_SIGN_BANG";
-    State[State["COMMENT_LESS_THAN_SIGN_BANG_DASH"] = 47] = "COMMENT_LESS_THAN_SIGN_BANG_DASH";
-    State[State["COMMENT_LESS_THAN_SIGN_BANG_DASH_DASH"] = 48] = "COMMENT_LESS_THAN_SIGN_BANG_DASH_DASH";
-    State[State["COMMENT_END_DASH"] = 49] = "COMMENT_END_DASH";
-    State[State["COMMENT_END"] = 50] = "COMMENT_END";
-    State[State["COMMENT_END_BANG"] = 51] = "COMMENT_END_BANG";
-    State[State["DOCTYPE"] = 52] = "DOCTYPE";
-    State[State["BEFORE_DOCTYPE_NAME"] = 53] = "BEFORE_DOCTYPE_NAME";
-    State[State["DOCTYPE_NAME"] = 54] = "DOCTYPE_NAME";
-    State[State["AFTER_DOCTYPE_NAME"] = 55] = "AFTER_DOCTYPE_NAME";
-    State[State["AFTER_DOCTYPE_PUBLIC_KEYWORD"] = 56] = "AFTER_DOCTYPE_PUBLIC_KEYWORD";
-    State[State["BEFORE_DOCTYPE_PUBLIC_IDENTIFIER"] = 57] = "BEFORE_DOCTYPE_PUBLIC_IDENTIFIER";
-    State[State["DOCTYPE_PUBLIC_IDENTIFIER_DOUBLE_QUOTED"] = 58] = "DOCTYPE_PUBLIC_IDENTIFIER_DOUBLE_QUOTED";
-    State[State["DOCTYPE_PUBLIC_IDENTIFIER_SINGLE_QUOTED"] = 59] = "DOCTYPE_PUBLIC_IDENTIFIER_SINGLE_QUOTED";
-    State[State["AFTER_DOCTYPE_PUBLIC_IDENTIFIER"] = 60] = "AFTER_DOCTYPE_PUBLIC_IDENTIFIER";
-    State[State["BETWEEN_DOCTYPE_PUBLIC_AND_SYSTEM_IDENTIFIERS"] = 61] = "BETWEEN_DOCTYPE_PUBLIC_AND_SYSTEM_IDENTIFIERS";
-    State[State["AFTER_DOCTYPE_SYSTEM_KEYWORD"] = 62] = "AFTER_DOCTYPE_SYSTEM_KEYWORD";
-    State[State["BEFORE_DOCTYPE_SYSTEM_IDENTIFIER"] = 63] = "BEFORE_DOCTYPE_SYSTEM_IDENTIFIER";
-    State[State["DOCTYPE_SYSTEM_IDENTIFIER_DOUBLE_QUOTED"] = 64] = "DOCTYPE_SYSTEM_IDENTIFIER_DOUBLE_QUOTED";
-    State[State["DOCTYPE_SYSTEM_IDENTIFIER_SINGLE_QUOTED"] = 65] = "DOCTYPE_SYSTEM_IDENTIFIER_SINGLE_QUOTED";
-    State[State["AFTER_DOCTYPE_SYSTEM_IDENTIFIER"] = 66] = "AFTER_DOCTYPE_SYSTEM_IDENTIFIER";
-    State[State["BOGUS_DOCTYPE"] = 67] = "BOGUS_DOCTYPE";
-    State[State["CDATA_SECTION"] = 68] = "CDATA_SECTION";
-    State[State["CDATA_SECTION_BRACKET"] = 69] = "CDATA_SECTION_BRACKET";
-    State[State["CDATA_SECTION_END"] = 70] = "CDATA_SECTION_END";
-    State[State["CHARACTER_REFERENCE"] = 71] = "CHARACTER_REFERENCE";
-    State[State["NAMED_CHARACTER_REFERENCE"] = 72] = "NAMED_CHARACTER_REFERENCE";
-    State[State["AMBIGUOUS_AMPERSAND"] = 73] = "AMBIGUOUS_AMPERSAND";
-    State[State["NUMERIC_CHARACTER_REFERENCE"] = 74] = "NUMERIC_CHARACTER_REFERENCE";
-    State[State["HEXADEMICAL_CHARACTER_REFERENCE_START"] = 75] = "HEXADEMICAL_CHARACTER_REFERENCE_START";
-    State[State["HEXADEMICAL_CHARACTER_REFERENCE"] = 76] = "HEXADEMICAL_CHARACTER_REFERENCE";
-    State[State["DECIMAL_CHARACTER_REFERENCE"] = 77] = "DECIMAL_CHARACTER_REFERENCE";
-    State[State["NUMERIC_CHARACTER_REFERENCE_END"] = 78] = "NUMERIC_CHARACTER_REFERENCE_END";
-})(State || (State = {}));
-//Tokenizer initial states for different modes
-exports.TokenizerMode = {
-    DATA: State.DATA,
-    RCDATA: State.RCDATA,
-    RAWTEXT: State.RAWTEXT,
-    SCRIPT_DATA: State.SCRIPT_DATA,
-    PLAINTEXT: State.PLAINTEXT,
-    CDATA_SECTION: State.CDATA_SECTION,
-};
-//Utils
-//OPTIMIZATION: these utility functions should not be moved out of this module. V8 Crankshaft will not inline
-//this functions if they will be situated in another module due to context switch.
-//Always perform inlining check before modifying this functions ('node --trace-inlining').
-function isAsciiDigit(cp) {
-    return cp >= unicode_js_1.CODE_POINTS.DIGIT_0 && cp <= unicode_js_1.CODE_POINTS.DIGIT_9;
-}
-function isAsciiUpper(cp) {
-    return cp >= unicode_js_1.CODE_POINTS.LATIN_CAPITAL_A && cp <= unicode_js_1.CODE_POINTS.LATIN_CAPITAL_Z;
-}
-function isAsciiLower(cp) {
-    return cp >= unicode_js_1.CODE_POINTS.LATIN_SMALL_A && cp <= unicode_js_1.CODE_POINTS.LATIN_SMALL_Z;
-}
-function isAsciiLetter(cp) {
-    return isAsciiLower(cp) || isAsciiUpper(cp);
-}
-function isAsciiAlphaNumeric(cp) {
-    return isAsciiLetter(cp) || isAsciiDigit(cp);
-}
-function isAsciiUpperHexDigit(cp) {
-    return cp >= unicode_js_1.CODE_POINTS.LATIN_CAPITAL_A && cp <= unicode_js_1.CODE_POINTS.LATIN_CAPITAL_F;
-}
-function isAsciiLowerHexDigit(cp) {
-    return cp >= unicode_js_1.CODE_POINTS.LATIN_SMALL_A && cp <= unicode_js_1.CODE_POINTS.LATIN_SMALL_F;
-}
-function isAsciiHexDigit(cp) {
-    return isAsciiDigit(cp) || isAsciiUpperHexDigit(cp) || isAsciiLowerHexDigit(cp);
-}
-function toAsciiLower(cp) {
-    return cp + 32;
-}
-function isWhitespace(cp) {
-    return cp === unicode_js_1.CODE_POINTS.SPACE || cp === unicode_js_1.CODE_POINTS.LINE_FEED || cp === unicode_js_1.CODE_POINTS.TABULATION || cp === unicode_js_1.CODE_POINTS.FORM_FEED;
-}
-function isEntityInAttributeInvalidEnd(nextCp) {
-    return nextCp === unicode_js_1.CODE_POINTS.EQUALS_SIGN || isAsciiAlphaNumeric(nextCp);
-}
-function isScriptDataDoubleEscapeSequenceEnd(cp) {
-    return isWhitespace(cp) || cp === unicode_js_1.CODE_POINTS.SOLIDUS || cp === unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN;
-}
-//Tokenizer
-class Tokenizer {
-    constructor(options, handler) {
-        this.options = options;
-        this.handler = handler;
-        this.paused = false;
-        /** Ensures that the parsing loop isn't run multiple times at once. */
-        this.inLoop = false;
-        /**
-         * Indicates that the current adjusted node exists, is not an element in the HTML namespace,
-         * and that it is not an integration point for either MathML or HTML.
-         *
-         * @see {@link https://html.spec.whatwg.org/multipage/parsing.html#tree-construction}
-         */
-        this.inForeignNode = false;
-        this.lastStartTagName = '';
-        this.active = false;
-        this.state = State.DATA;
-        this.returnState = State.DATA;
-        this.charRefCode = -1;
-        this.consumedAfterSnapshot = -1;
-        this.currentCharacterToken = null;
-        this.currentToken = null;
-        this.currentAttr = { name: '', value: '' };
-        this.preprocessor = new preprocessor_js_1.Preprocessor(handler);
-        this.currentLocation = this.getCurrentLocation(-1);
-    }
-    //Errors
-    _err(code) {
-        var _a, _b;
-        (_b = (_a = this.handler).onParseError) === null || _b === void 0 ? void 0 : _b.call(_a, this.preprocessor.getError(code));
-    }
-    // NOTE: `offset` may never run across line boundaries.
-    getCurrentLocation(offset) {
-        if (!this.options.sourceCodeLocationInfo) {
-            return null;
-        }
-        return {
-            startLine: this.preprocessor.line,
-            startCol: this.preprocessor.col - offset,
-            startOffset: this.preprocessor.offset - offset,
-            endLine: -1,
-            endCol: -1,
-            endOffset: -1,
-        };
-    }
-    _runParsingLoop() {
-        if (this.inLoop)
-            return;
-        this.inLoop = true;
-        while (this.active && !this.paused) {
-            this.consumedAfterSnapshot = 0;
-            const cp = this._consume();
-            if (!this._ensureHibernation()) {
-                this._callState(cp);
-            }
-        }
-        this.inLoop = false;
-    }
-    //API
-    pause() {
-        this.paused = true;
-    }
-    resume(writeCallback) {
-        if (!this.paused) {
-            throw new Error('Parser was already resumed');
-        }
-        this.paused = false;
-        // Necessary for synchronous resume.
-        if (this.inLoop)
-            return;
-        this._runParsingLoop();
-        if (!this.paused) {
-            writeCallback === null || writeCallback === void 0 ? void 0 : writeCallback();
-        }
-    }
-    write(chunk, isLastChunk, writeCallback) {
-        this.active = true;
-        this.preprocessor.write(chunk, isLastChunk);
-        this._runParsingLoop();
-        if (!this.paused) {
-            writeCallback === null || writeCallback === void 0 ? void 0 : writeCallback();
-        }
-    }
-    insertHtmlAtCurrentPos(chunk) {
-        this.active = true;
-        this.preprocessor.insertHtmlAtCurrentPos(chunk);
-        this._runParsingLoop();
-    }
-    //Hibernation
-    _ensureHibernation() {
-        if (this.preprocessor.endOfChunkHit) {
-            this._unconsume(this.consumedAfterSnapshot);
-            this.active = false;
-            return true;
-        }
-        return false;
-    }
-    //Consumption
-    _consume() {
-        this.consumedAfterSnapshot++;
-        return this.preprocessor.advance();
-    }
-    _unconsume(count) {
-        this.consumedAfterSnapshot -= count;
-        this.preprocessor.retreat(count);
-    }
-    _reconsumeInState(state, cp) {
-        this.state = state;
-        this._callState(cp);
-    }
-    _advanceBy(count) {
-        this.consumedAfterSnapshot += count;
-        for (let i = 0; i < count; i++) {
-            this.preprocessor.advance();
-        }
-    }
-    _consumeSequenceIfMatch(pattern, caseSensitive) {
-        if (this.preprocessor.startsWith(pattern, caseSensitive)) {
-            // We will already have consumed one character before calling this method.
-            this._advanceBy(pattern.length - 1);
-            return true;
-        }
-        return false;
-    }
-    //Token creation
-    _createStartTagToken() {
-        this.currentToken = {
-            type: token_js_1.TokenType.START_TAG,
-            tagName: '',
-            tagID: html_js_1.TAG_ID.UNKNOWN,
-            selfClosing: false,
-            ackSelfClosing: false,
-            attrs: [],
-            location: this.getCurrentLocation(1),
-        };
-    }
-    _createEndTagToken() {
-        this.currentToken = {
-            type: token_js_1.TokenType.END_TAG,
-            tagName: '',
-            tagID: html_js_1.TAG_ID.UNKNOWN,
-            selfClosing: false,
-            ackSelfClosing: false,
-            attrs: [],
-            location: this.getCurrentLocation(2),
-        };
-    }
-    _createCommentToken(offset) {
-        this.currentToken = {
-            type: token_js_1.TokenType.COMMENT,
-            data: '',
-            location: this.getCurrentLocation(offset),
-        };
-    }
-    _createDoctypeToken(initialName) {
-        this.currentToken = {
-            type: token_js_1.TokenType.DOCTYPE,
-            name: initialName,
-            forceQuirks: false,
-            publicId: null,
-            systemId: null,
-            location: this.currentLocation,
-        };
-    }
-    _createCharacterToken(type, chars) {
-        this.currentCharacterToken = {
-            type,
-            chars,
-            location: this.currentLocation,
-        };
-    }
-    //Tag attributes
-    _createAttr(attrNameFirstCh) {
-        this.currentAttr = {
-            name: attrNameFirstCh,
-            value: '',
-        };
-        this.currentLocation = this.getCurrentLocation(0);
-    }
-    _leaveAttrName() {
+    /**
+     * Emit a named entity that was not terminated with a semicolon.
+     *
+     * @returns The number of characters consumed.
+     */
+    emitNotTerminatedNamedEntity() {
         var _a;
-        var _b;
-        const token = this.currentToken;
-        if ((0, token_js_1.getTokenAttr)(token, this.currentAttr.name) === null) {
-            token.attrs.push(this.currentAttr);
-            if (token.location && this.currentLocation) {
-                const attrLocations = ((_a = (_b = token.location).attrs) !== null && _a !== void 0 ? _a : (_b.attrs = Object.create(null)));
-                attrLocations[this.currentAttr.name] = this.currentLocation;
-                // Set end location
-                this._leaveAttrValue();
-            }
+        const { result, decodeTree } = this;
+        const valueLength = (decodeTree[result] & bin_trie_flags_js_1.BinTrieFlags.VALUE_LENGTH) >> 14;
+        this.emitNamedEntityData(result, valueLength, this.consumed);
+        (_a = this.errors) === null || _a === void 0 ? void 0 : _a.missingSemicolonAfterCharacterReference();
+        return this.consumed;
+    }
+    /**
+     * Emit a named entity.
+     *
+     * @param result The index of the entity in the decode tree.
+     * @param valueLength The number of bytes in the entity.
+     * @param consumed The number of characters consumed.
+     *
+     * @returns The number of characters consumed.
+     */
+    emitNamedEntityData(result, valueLength, consumed) {
+        const { decodeTree } = this;
+        this.emitCodePoint(valueLength === 1
+            ? decodeTree[result] &
+                ~(bin_trie_flags_js_1.BinTrieFlags.VALUE_LENGTH | bin_trie_flags_js_1.BinTrieFlags.FLAG13)
+            : decodeTree[result + 1], consumed);
+        if (valueLength === 3) {
+            // For multi-byte values, we need to emit the second byte.
+            this.emitCodePoint(decodeTree[result + 2], consumed);
         }
-        else {
-            this._err(error_codes_js_1.ERR.duplicateAttribute);
-        }
+        return consumed;
     }
-    _leaveAttrValue() {
-        if (this.currentLocation) {
-            this.currentLocation.endLine = this.preprocessor.line;
-            this.currentLocation.endCol = this.preprocessor.col;
-            this.currentLocation.endOffset = this.preprocessor.offset;
-        }
-    }
-    //Token emission
-    prepareToken(ct) {
-        this._emitCurrentCharacterToken(ct.location);
-        this.currentToken = null;
-        if (ct.location) {
-            ct.location.endLine = this.preprocessor.line;
-            ct.location.endCol = this.preprocessor.col + 1;
-            ct.location.endOffset = this.preprocessor.offset + 1;
-        }
-        this.currentLocation = this.getCurrentLocation(-1);
-    }
-    emitCurrentTagToken() {
-        const ct = this.currentToken;
-        this.prepareToken(ct);
-        ct.tagID = (0, html_js_1.getTagID)(ct.tagName);
-        if (ct.type === token_js_1.TokenType.START_TAG) {
-            this.lastStartTagName = ct.tagName;
-            this.handler.onStartTag(ct);
-        }
-        else {
-            if (ct.attrs.length > 0) {
-                this._err(error_codes_js_1.ERR.endTagWithAttributes);
-            }
-            if (ct.selfClosing) {
-                this._err(error_codes_js_1.ERR.endTagWithTrailingSolidus);
-            }
-            this.handler.onEndTag(ct);
-        }
-        this.preprocessor.dropParsedChunk();
-    }
-    emitCurrentComment(ct) {
-        this.prepareToken(ct);
-        this.handler.onComment(ct);
-        this.preprocessor.dropParsedChunk();
-    }
-    emitCurrentDoctype(ct) {
-        this.prepareToken(ct);
-        this.handler.onDoctype(ct);
-        this.preprocessor.dropParsedChunk();
-    }
-    _emitCurrentCharacterToken(nextLocation) {
-        if (this.currentCharacterToken) {
-            //NOTE: if we have a pending character token, make it's end location equal to the
-            //current token's start location.
-            if (nextLocation && this.currentCharacterToken.location) {
-                this.currentCharacterToken.location.endLine = nextLocation.startLine;
-                this.currentCharacterToken.location.endCol = nextLocation.startCol;
-                this.currentCharacterToken.location.endOffset = nextLocation.startOffset;
-            }
-            switch (this.currentCharacterToken.type) {
-                case token_js_1.TokenType.CHARACTER: {
-                    this.handler.onCharacter(this.currentCharacterToken);
-                    break;
-                }
-                case token_js_1.TokenType.NULL_CHARACTER: {
-                    this.handler.onNullCharacter(this.currentCharacterToken);
-                    break;
-                }
-                case token_js_1.TokenType.WHITESPACE_CHARACTER: {
-                    this.handler.onWhitespaceCharacter(this.currentCharacterToken);
-                    break;
-                }
-            }
-            this.currentCharacterToken = null;
-        }
-    }
-    _emitEOFToken() {
-        const location = this.getCurrentLocation(0);
-        if (location) {
-            location.endLine = location.startLine;
-            location.endCol = location.startCol;
-            location.endOffset = location.startOffset;
-        }
-        this._emitCurrentCharacterToken(location);
-        this.handler.onEof({ type: token_js_1.TokenType.EOF, location });
-        this.active = false;
-    }
-    //Characters emission
-    //OPTIMIZATION: specification uses only one type of character tokens (one token per character).
-    //This causes a huge memory overhead and a lot of unnecessary parser loops. parse5 uses 3 groups of characters.
-    //If we have a sequence of characters that belong to the same group, the parser can process it
-    //as a single solid character token.
-    //So, there are 3 types of character tokens in parse5:
-    //1)TokenType.NULL_CHARACTER - \u0000-character sequences (e.g. '\u0000\u0000\u0000')
-    //2)TokenType.WHITESPACE_CHARACTER - any whitespace/new-line character sequences (e.g. '\n  \r\t   \f')
-    //3)TokenType.CHARACTER - any character sequence which don't belong to groups 1 and 2 (e.g. 'abcdef1234@@#$%^')
-    _appendCharToCurrentCharacterToken(type, ch) {
-        if (this.currentCharacterToken) {
-            if (this.currentCharacterToken.type !== type) {
-                this.currentLocation = this.getCurrentLocation(0);
-                this._emitCurrentCharacterToken(this.currentLocation);
-                this.preprocessor.dropParsedChunk();
-            }
-            else {
-                this.currentCharacterToken.chars += ch;
-                return;
-            }
-        }
-        this._createCharacterToken(type, ch);
-    }
-    _emitCodePoint(cp) {
-        const type = isWhitespace(cp)
-            ? token_js_1.TokenType.WHITESPACE_CHARACTER
-            : cp === unicode_js_1.CODE_POINTS.NULL
-                ? token_js_1.TokenType.NULL_CHARACTER
-                : token_js_1.TokenType.CHARACTER;
-        this._appendCharToCurrentCharacterToken(type, String.fromCodePoint(cp));
-    }
-    //NOTE: used when we emit characters explicitly.
-    //This is always for non-whitespace and non-null characters, which allows us to avoid additional checks.
-    _emitChars(ch) {
-        this._appendCharToCurrentCharacterToken(token_js_1.TokenType.CHARACTER, ch);
-    }
-    // Character reference helpers
-    _matchNamedCharacterReference(cp) {
-        let result = null;
-        let excess = 0;
-        let withoutSemicolon = false;
-        for (let i = 0, current = decode_js_1.htmlDecodeTree[0]; i >= 0; cp = this._consume()) {
-            i = (0, decode_js_1.determineBranch)(decode_js_1.htmlDecodeTree, current, i + 1, cp);
-            if (i < 0)
-                break;
-            excess += 1;
-            current = decode_js_1.htmlDecodeTree[i];
-            const masked = current & decode_js_1.BinTrieFlags.VALUE_LENGTH;
-            // If the branch is a value, store it and continue
-            if (masked) {
-                // The mask is the number of bytes of the value, including the current byte.
-                const valueLength = (masked >> 14) - 1;
-                // Attribute values that aren't terminated properly aren't parsed, and shouldn't lead to a parser error.
-                // See the example in https://html.spec.whatwg.org/multipage/parsing.html#named-character-reference-state
-                if (cp !== unicode_js_1.CODE_POINTS.SEMICOLON &&
-                    this._isCharacterReferenceInAttribute() &&
-                    isEntityInAttributeInvalidEnd(this.preprocessor.peek(1))) {
-                    //NOTE: we don't flush all consumed code points here, and instead switch back to the original state after
-                    //emitting an ampersand. This is fine, as alphanumeric characters won't be parsed differently in attributes.
-                    result = [unicode_js_1.CODE_POINTS.AMPERSAND];
-                    // Skip over the value.
-                    i += valueLength;
-                }
-                else {
-                    // If this is a surrogate pair, consume the next two bytes.
-                    result =
-                        valueLength === 0
-                            ? [decode_js_1.htmlDecodeTree[i] & ~decode_js_1.BinTrieFlags.VALUE_LENGTH]
-                            : valueLength === 1
-                                ? [decode_js_1.htmlDecodeTree[++i]]
-                                : [decode_js_1.htmlDecodeTree[++i], decode_js_1.htmlDecodeTree[++i]];
-                    excess = 0;
-                    withoutSemicolon = cp !== unicode_js_1.CODE_POINTS.SEMICOLON;
-                }
-                if (valueLength === 0) {
-                    // If the value is zero-length, we're done.
-                    this._consume();
-                    break;
-                }
-            }
-        }
-        this._unconsume(excess);
-        if (withoutSemicolon && !this.preprocessor.endOfChunkHit) {
-            this._err(error_codes_js_1.ERR.missingSemicolonAfterCharacterReference);
-        }
-        // We want to emit the error above on the code point after the entity.
-        // We always consume one code point too many in the loop, and we wait to
-        // unconsume it until after the error is emitted.
-        this._unconsume(1);
-        return result;
-    }
-    _isCharacterReferenceInAttribute() {
-        return (this.returnState === State.ATTRIBUTE_VALUE_DOUBLE_QUOTED ||
-            this.returnState === State.ATTRIBUTE_VALUE_SINGLE_QUOTED ||
-            this.returnState === State.ATTRIBUTE_VALUE_UNQUOTED);
-    }
-    _flushCodePointConsumedAsCharacterReference(cp) {
-        if (this._isCharacterReferenceInAttribute()) {
-            this.currentAttr.value += String.fromCodePoint(cp);
-        }
-        else {
-            this._emitCodePoint(cp);
-        }
-    }
-    // Calling states this way turns out to be much faster than any other approach.
-    _callState(cp) {
+    /**
+     * Signal to the parser that the end of the input was reached.
+     *
+     * Remaining data will be emitted and relevant errors will be produced.
+     *
+     * @returns The number of characters consumed.
+     */
+    end() {
+        var _a;
         switch (this.state) {
-            case State.DATA: {
-                this._stateData(cp);
-                break;
+            case EntityDecoderState.NamedEntity: {
+                // Emit a named entity if we have one.
+                return this.result !== 0 &&
+                    (this.decodeMode !== DecodingMode.Attribute ||
+                        this.result === this.treeIndex)
+                    ? this.emitNotTerminatedNamedEntity()
+                    : 0;
             }
-            case State.RCDATA: {
-                this._stateRcdata(cp);
-                break;
+            // Otherwise, emit a numeric entity if we have one.
+            case EntityDecoderState.NumericDecimal: {
+                return this.emitNumericEntity(0, 2);
             }
-            case State.RAWTEXT: {
-                this._stateRawtext(cp);
-                break;
+            case EntityDecoderState.NumericHex: {
+                return this.emitNumericEntity(0, 3);
             }
-            case State.SCRIPT_DATA: {
-                this._stateScriptData(cp);
-                break;
+            case EntityDecoderState.NumericStart: {
+                (_a = this.errors) === null || _a === void 0 ? void 0 : _a.absenceOfDigitsInNumericCharacterReference(this.consumed);
+                return 0;
             }
-            case State.PLAINTEXT: {
-                this._statePlaintext(cp);
-                break;
+            case EntityDecoderState.EntityStart: {
+                // Return 0 if we have no entity.
+                return 0;
             }
-            case State.TAG_OPEN: {
-                this._stateTagOpen(cp);
-                break;
-            }
-            case State.END_TAG_OPEN: {
-                this._stateEndTagOpen(cp);
-                break;
-            }
-            case State.TAG_NAME: {
-                this._stateTagName(cp);
-                break;
-            }
-            case State.RCDATA_LESS_THAN_SIGN: {
-                this._stateRcdataLessThanSign(cp);
-                break;
-            }
-            case State.RCDATA_END_TAG_OPEN: {
-                this._stateRcdataEndTagOpen(cp);
-                break;
-            }
-            case State.RCDATA_END_TAG_NAME: {
-                this._stateRcdataEndTagName(cp);
-                break;
-            }
-            case State.RAWTEXT_LESS_THAN_SIGN: {
-                this._stateRawtextLessThanSign(cp);
-                break;
-            }
-            case State.RAWTEXT_END_TAG_OPEN: {
-                this._stateRawtextEndTagOpen(cp);
-                break;
-            }
-            case State.RAWTEXT_END_TAG_NAME: {
-                this._stateRawtextEndTagName(cp);
-                break;
-            }
-            case State.SCRIPT_DATA_LESS_THAN_SIGN: {
-                this._stateScriptDataLessThanSign(cp);
-                break;
-            }
-            case State.SCRIPT_DATA_END_TAG_OPEN: {
-                this._stateScriptDataEndTagOpen(cp);
-                break;
-            }
-            case State.SCRIPT_DATA_END_TAG_NAME: {
-                this._stateScriptDataEndTagName(cp);
-                break;
-            }
-            case State.SCRIPT_DATA_ESCAPE_START: {
-                this._stateScriptDataEscapeStart(cp);
-                break;
-            }
-            case State.SCRIPT_DATA_ESCAPE_START_DASH: {
-                this._stateScriptDataEscapeStartDash(cp);
-                break;
-            }
-            case State.SCRIPT_DATA_ESCAPED: {
-                this._stateScriptDataEscaped(cp);
-                break;
-            }
-            case State.SCRIPT_DATA_ESCAPED_DASH: {
-                this._stateScriptDataEscapedDash(cp);
-                break;
-            }
-            case State.SCRIPT_DATA_ESCAPED_DASH_DASH: {
-                this._stateScriptDataEscapedDashDash(cp);
-                break;
-            }
-            case State.SCRIPT_DATA_ESCAPED_LESS_THAN_SIGN: {
-                this._stateScriptDataEscapedLessThanSign(cp);
-                break;
-            }
-            case State.SCRIPT_DATA_ESCAPED_END_TAG_OPEN: {
-                this._stateScriptDataEscapedEndTagOpen(cp);
-                break;
-            }
-            case State.SCRIPT_DATA_ESCAPED_END_TAG_NAME: {
-                this._stateScriptDataEscapedEndTagName(cp);
-                break;
-            }
-            case State.SCRIPT_DATA_DOUBLE_ESCAPE_START: {
-                this._stateScriptDataDoubleEscapeStart(cp);
-                break;
-            }
-            case State.SCRIPT_DATA_DOUBLE_ESCAPED: {
-                this._stateScriptDataDoubleEscaped(cp);
-                break;
-            }
-            case State.SCRIPT_DATA_DOUBLE_ESCAPED_DASH: {
-                this._stateScriptDataDoubleEscapedDash(cp);
-                break;
-            }
-            case State.SCRIPT_DATA_DOUBLE_ESCAPED_DASH_DASH: {
-                this._stateScriptDataDoubleEscapedDashDash(cp);
-                break;
-            }
-            case State.SCRIPT_DATA_DOUBLE_ESCAPED_LESS_THAN_SIGN: {
-                this._stateScriptDataDoubleEscapedLessThanSign(cp);
-                break;
-            }
-            case State.SCRIPT_DATA_DOUBLE_ESCAPE_END: {
-                this._stateScriptDataDoubleEscapeEnd(cp);
-                break;
-            }
-            case State.BEFORE_ATTRIBUTE_NAME: {
-                this._stateBeforeAttributeName(cp);
-                break;
-            }
-            case State.ATTRIBUTE_NAME: {
-                this._stateAttributeName(cp);
-                break;
-            }
-            case State.AFTER_ATTRIBUTE_NAME: {
-                this._stateAfterAttributeName(cp);
-                break;
-            }
-            case State.BEFORE_ATTRIBUTE_VALUE: {
-                this._stateBeforeAttributeValue(cp);
-                break;
-            }
-            case State.ATTRIBUTE_VALUE_DOUBLE_QUOTED: {
-                this._stateAttributeValueDoubleQuoted(cp);
-                break;
-            }
-            case State.ATTRIBUTE_VALUE_SINGLE_QUOTED: {
-                this._stateAttributeValueSingleQuoted(cp);
-                break;
-            }
-            case State.ATTRIBUTE_VALUE_UNQUOTED: {
-                this._stateAttributeValueUnquoted(cp);
-                break;
-            }
-            case State.AFTER_ATTRIBUTE_VALUE_QUOTED: {
-                this._stateAfterAttributeValueQuoted(cp);
-                break;
-            }
-            case State.SELF_CLOSING_START_TAG: {
-                this._stateSelfClosingStartTag(cp);
-                break;
-            }
-            case State.BOGUS_COMMENT: {
-                this._stateBogusComment(cp);
-                break;
-            }
-            case State.MARKUP_DECLARATION_OPEN: {
-                this._stateMarkupDeclarationOpen(cp);
-                break;
-            }
-            case State.COMMENT_START: {
-                this._stateCommentStart(cp);
-                break;
-            }
-            case State.COMMENT_START_DASH: {
-                this._stateCommentStartDash(cp);
-                break;
-            }
-            case State.COMMENT: {
-                this._stateComment(cp);
-                break;
-            }
-            case State.COMMENT_LESS_THAN_SIGN: {
-                this._stateCommentLessThanSign(cp);
-                break;
-            }
-            case State.COMMENT_LESS_THAN_SIGN_BANG: {
-                this._stateCommentLessThanSignBang(cp);
-                break;
-            }
-            case State.COMMENT_LESS_THAN_SIGN_BANG_DASH: {
-                this._stateCommentLessThanSignBangDash(cp);
-                break;
-            }
-            case State.COMMENT_LESS_THAN_SIGN_BANG_DASH_DASH: {
-                this._stateCommentLessThanSignBangDashDash(cp);
-                break;
-            }
-            case State.COMMENT_END_DASH: {
-                this._stateCommentEndDash(cp);
-                break;
-            }
-            case State.COMMENT_END: {
-                this._stateCommentEnd(cp);
-                break;
-            }
-            case State.COMMENT_END_BANG: {
-                this._stateCommentEndBang(cp);
-                break;
-            }
-            case State.DOCTYPE: {
-                this._stateDoctype(cp);
-                break;
-            }
-            case State.BEFORE_DOCTYPE_NAME: {
-                this._stateBeforeDoctypeName(cp);
-                break;
-            }
-            case State.DOCTYPE_NAME: {
-                this._stateDoctypeName(cp);
-                break;
-            }
-            case State.AFTER_DOCTYPE_NAME: {
-                this._stateAfterDoctypeName(cp);
-                break;
-            }
-            case State.AFTER_DOCTYPE_PUBLIC_KEYWORD: {
-                this._stateAfterDoctypePublicKeyword(cp);
-                break;
-            }
-            case State.BEFORE_DOCTYPE_PUBLIC_IDENTIFIER: {
-                this._stateBeforeDoctypePublicIdentifier(cp);
-                break;
-            }
-            case State.DOCTYPE_PUBLIC_IDENTIFIER_DOUBLE_QUOTED: {
-                this._stateDoctypePublicIdentifierDoubleQuoted(cp);
-                break;
-            }
-            case State.DOCTYPE_PUBLIC_IDENTIFIER_SINGLE_QUOTED: {
-                this._stateDoctypePublicIdentifierSingleQuoted(cp);
-                break;
-            }
-            case State.AFTER_DOCTYPE_PUBLIC_IDENTIFIER: {
-                this._stateAfterDoctypePublicIdentifier(cp);
-                break;
-            }
-            case State.BETWEEN_DOCTYPE_PUBLIC_AND_SYSTEM_IDENTIFIERS: {
-                this._stateBetweenDoctypePublicAndSystemIdentifiers(cp);
-                break;
-            }
-            case State.AFTER_DOCTYPE_SYSTEM_KEYWORD: {
-                this._stateAfterDoctypeSystemKeyword(cp);
-                break;
-            }
-            case State.BEFORE_DOCTYPE_SYSTEM_IDENTIFIER: {
-                this._stateBeforeDoctypeSystemIdentifier(cp);
-                break;
-            }
-            case State.DOCTYPE_SYSTEM_IDENTIFIER_DOUBLE_QUOTED: {
-                this._stateDoctypeSystemIdentifierDoubleQuoted(cp);
-                break;
-            }
-            case State.DOCTYPE_SYSTEM_IDENTIFIER_SINGLE_QUOTED: {
-                this._stateDoctypeSystemIdentifierSingleQuoted(cp);
-                break;
-            }
-            case State.AFTER_DOCTYPE_SYSTEM_IDENTIFIER: {
-                this._stateAfterDoctypeSystemIdentifier(cp);
-                break;
-            }
-            case State.BOGUS_DOCTYPE: {
-                this._stateBogusDoctype(cp);
-                break;
-            }
-            case State.CDATA_SECTION: {
-                this._stateCdataSection(cp);
-                break;
-            }
-            case State.CDATA_SECTION_BRACKET: {
-                this._stateCdataSectionBracket(cp);
-                break;
-            }
-            case State.CDATA_SECTION_END: {
-                this._stateCdataSectionEnd(cp);
-                break;
-            }
-            case State.CHARACTER_REFERENCE: {
-                this._stateCharacterReference(cp);
-                break;
-            }
-            case State.NAMED_CHARACTER_REFERENCE: {
-                this._stateNamedCharacterReference(cp);
-                break;
-            }
-            case State.AMBIGUOUS_AMPERSAND: {
-                this._stateAmbiguousAmpersand(cp);
-                break;
-            }
-            case State.NUMERIC_CHARACTER_REFERENCE: {
-                this._stateNumericCharacterReference(cp);
-                break;
-            }
-            case State.HEXADEMICAL_CHARACTER_REFERENCE_START: {
-                this._stateHexademicalCharacterReferenceStart(cp);
-                break;
-            }
-            case State.HEXADEMICAL_CHARACTER_REFERENCE: {
-                this._stateHexademicalCharacterReference(cp);
-                break;
-            }
-            case State.DECIMAL_CHARACTER_REFERENCE: {
-                this._stateDecimalCharacterReference(cp);
-                break;
-            }
-            case State.NUMERIC_CHARACTER_REFERENCE_END: {
-                this._stateNumericCharacterReferenceEnd(cp);
-                break;
-            }
-            default: {
-                throw new Error('Unknown state');
-            }
-        }
-    }
-    // State machine
-    // Data state
-    //------------------------------------------------------------------
-    _stateData(cp) {
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.LESS_THAN_SIGN: {
-                this.state = State.TAG_OPEN;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.AMPERSAND: {
-                this.returnState = State.DATA;
-                this.state = State.CHARACTER_REFERENCE;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.NULL: {
-                this._err(error_codes_js_1.ERR.unexpectedNullCharacter);
-                this._emitCodePoint(cp);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                this._emitCodePoint(cp);
-            }
-        }
-    }
-    //  RCDATA state
-    //------------------------------------------------------------------
-    _stateRcdata(cp) {
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.AMPERSAND: {
-                this.returnState = State.RCDATA;
-                this.state = State.CHARACTER_REFERENCE;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.LESS_THAN_SIGN: {
-                this.state = State.RCDATA_LESS_THAN_SIGN;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.NULL: {
-                this._err(error_codes_js_1.ERR.unexpectedNullCharacter);
-                this._emitChars(unicode_js_1.REPLACEMENT_CHARACTER);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                this._emitCodePoint(cp);
-            }
-        }
-    }
-    // RAWTEXT state
-    //------------------------------------------------------------------
-    _stateRawtext(cp) {
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.LESS_THAN_SIGN: {
-                this.state = State.RAWTEXT_LESS_THAN_SIGN;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.NULL: {
-                this._err(error_codes_js_1.ERR.unexpectedNullCharacter);
-                this._emitChars(unicode_js_1.REPLACEMENT_CHARACTER);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                this._emitCodePoint(cp);
-            }
-        }
-    }
-    // Script data state
-    //------------------------------------------------------------------
-    _stateScriptData(cp) {
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.LESS_THAN_SIGN: {
-                this.state = State.SCRIPT_DATA_LESS_THAN_SIGN;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.NULL: {
-                this._err(error_codes_js_1.ERR.unexpectedNullCharacter);
-                this._emitChars(unicode_js_1.REPLACEMENT_CHARACTER);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                this._emitCodePoint(cp);
-            }
-        }
-    }
-    // PLAINTEXT state
-    //------------------------------------------------------------------
-    _statePlaintext(cp) {
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.NULL: {
-                this._err(error_codes_js_1.ERR.unexpectedNullCharacter);
-                this._emitChars(unicode_js_1.REPLACEMENT_CHARACTER);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                this._emitCodePoint(cp);
-            }
-        }
-    }
-    // Tag open state
-    //------------------------------------------------------------------
-    _stateTagOpen(cp) {
-        if (isAsciiLetter(cp)) {
-            this._createStartTagToken();
-            this.state = State.TAG_NAME;
-            this._stateTagName(cp);
-        }
-        else
-            switch (cp) {
-                case unicode_js_1.CODE_POINTS.EXCLAMATION_MARK: {
-                    this.state = State.MARKUP_DECLARATION_OPEN;
-                    break;
-                }
-                case unicode_js_1.CODE_POINTS.SOLIDUS: {
-                    this.state = State.END_TAG_OPEN;
-                    break;
-                }
-                case unicode_js_1.CODE_POINTS.QUESTION_MARK: {
-                    this._err(error_codes_js_1.ERR.unexpectedQuestionMarkInsteadOfTagName);
-                    this._createCommentToken(1);
-                    this.state = State.BOGUS_COMMENT;
-                    this._stateBogusComment(cp);
-                    break;
-                }
-                case unicode_js_1.CODE_POINTS.EOF: {
-                    this._err(error_codes_js_1.ERR.eofBeforeTagName);
-                    this._emitChars('<');
-                    this._emitEOFToken();
-                    break;
-                }
-                default: {
-                    this._err(error_codes_js_1.ERR.invalidFirstCharacterOfTagName);
-                    this._emitChars('<');
-                    this.state = State.DATA;
-                    this._stateData(cp);
-                }
-            }
-    }
-    // End tag open state
-    //------------------------------------------------------------------
-    _stateEndTagOpen(cp) {
-        if (isAsciiLetter(cp)) {
-            this._createEndTagToken();
-            this.state = State.TAG_NAME;
-            this._stateTagName(cp);
-        }
-        else
-            switch (cp) {
-                case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                    this._err(error_codes_js_1.ERR.missingEndTagName);
-                    this.state = State.DATA;
-                    break;
-                }
-                case unicode_js_1.CODE_POINTS.EOF: {
-                    this._err(error_codes_js_1.ERR.eofBeforeTagName);
-                    this._emitChars('</');
-                    this._emitEOFToken();
-                    break;
-                }
-                default: {
-                    this._err(error_codes_js_1.ERR.invalidFirstCharacterOfTagName);
-                    this._createCommentToken(2);
-                    this.state = State.BOGUS_COMMENT;
-                    this._stateBogusComment(cp);
-                }
-            }
-    }
-    // Tag name state
-    //------------------------------------------------------------------
-    _stateTagName(cp) {
-        const token = this.currentToken;
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.SPACE:
-            case unicode_js_1.CODE_POINTS.LINE_FEED:
-            case unicode_js_1.CODE_POINTS.TABULATION:
-            case unicode_js_1.CODE_POINTS.FORM_FEED: {
-                this.state = State.BEFORE_ATTRIBUTE_NAME;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.SOLIDUS: {
-                this.state = State.SELF_CLOSING_START_TAG;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this.state = State.DATA;
-                this.emitCurrentTagToken();
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.NULL: {
-                this._err(error_codes_js_1.ERR.unexpectedNullCharacter);
-                token.tagName += unicode_js_1.REPLACEMENT_CHARACTER;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInTag);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                token.tagName += String.fromCodePoint(isAsciiUpper(cp) ? toAsciiLower(cp) : cp);
-            }
-        }
-    }
-    // RCDATA less-than sign state
-    //------------------------------------------------------------------
-    _stateRcdataLessThanSign(cp) {
-        if (cp === unicode_js_1.CODE_POINTS.SOLIDUS) {
-            this.state = State.RCDATA_END_TAG_OPEN;
-        }
-        else {
-            this._emitChars('<');
-            this.state = State.RCDATA;
-            this._stateRcdata(cp);
-        }
-    }
-    // RCDATA end tag open state
-    //------------------------------------------------------------------
-    _stateRcdataEndTagOpen(cp) {
-        if (isAsciiLetter(cp)) {
-            this.state = State.RCDATA_END_TAG_NAME;
-            this._stateRcdataEndTagName(cp);
-        }
-        else {
-            this._emitChars('</');
-            this.state = State.RCDATA;
-            this._stateRcdata(cp);
-        }
-    }
-    handleSpecialEndTag(_cp) {
-        if (!this.preprocessor.startsWith(this.lastStartTagName, false)) {
-            return !this._ensureHibernation();
-        }
-        this._createEndTagToken();
-        const token = this.currentToken;
-        token.tagName = this.lastStartTagName;
-        const cp = this.preprocessor.peek(this.lastStartTagName.length);
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.SPACE:
-            case unicode_js_1.CODE_POINTS.LINE_FEED:
-            case unicode_js_1.CODE_POINTS.TABULATION:
-            case unicode_js_1.CODE_POINTS.FORM_FEED: {
-                this._advanceBy(this.lastStartTagName.length);
-                this.state = State.BEFORE_ATTRIBUTE_NAME;
-                return false;
-            }
-            case unicode_js_1.CODE_POINTS.SOLIDUS: {
-                this._advanceBy(this.lastStartTagName.length);
-                this.state = State.SELF_CLOSING_START_TAG;
-                return false;
-            }
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this._advanceBy(this.lastStartTagName.length);
-                this.emitCurrentTagToken();
-                this.state = State.DATA;
-                return false;
-            }
-            default: {
-                return !this._ensureHibernation();
-            }
-        }
-    }
-    // RCDATA end tag name state
-    //------------------------------------------------------------------
-    _stateRcdataEndTagName(cp) {
-        if (this.handleSpecialEndTag(cp)) {
-            this._emitChars('</');
-            this.state = State.RCDATA;
-            this._stateRcdata(cp);
-        }
-    }
-    // RAWTEXT less-than sign state
-    //------------------------------------------------------------------
-    _stateRawtextLessThanSign(cp) {
-        if (cp === unicode_js_1.CODE_POINTS.SOLIDUS) {
-            this.state = State.RAWTEXT_END_TAG_OPEN;
-        }
-        else {
-            this._emitChars('<');
-            this.state = State.RAWTEXT;
-            this._stateRawtext(cp);
-        }
-    }
-    // RAWTEXT end tag open state
-    //------------------------------------------------------------------
-    _stateRawtextEndTagOpen(cp) {
-        if (isAsciiLetter(cp)) {
-            this.state = State.RAWTEXT_END_TAG_NAME;
-            this._stateRawtextEndTagName(cp);
-        }
-        else {
-            this._emitChars('</');
-            this.state = State.RAWTEXT;
-            this._stateRawtext(cp);
-        }
-    }
-    // RAWTEXT end tag name state
-    //------------------------------------------------------------------
-    _stateRawtextEndTagName(cp) {
-        if (this.handleSpecialEndTag(cp)) {
-            this._emitChars('</');
-            this.state = State.RAWTEXT;
-            this._stateRawtext(cp);
-        }
-    }
-    // Script data less-than sign state
-    //------------------------------------------------------------------
-    _stateScriptDataLessThanSign(cp) {
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.SOLIDUS: {
-                this.state = State.SCRIPT_DATA_END_TAG_OPEN;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EXCLAMATION_MARK: {
-                this.state = State.SCRIPT_DATA_ESCAPE_START;
-                this._emitChars('<!');
-                break;
-            }
-            default: {
-                this._emitChars('<');
-                this.state = State.SCRIPT_DATA;
-                this._stateScriptData(cp);
-            }
-        }
-    }
-    // Script data end tag open state
-    //------------------------------------------------------------------
-    _stateScriptDataEndTagOpen(cp) {
-        if (isAsciiLetter(cp)) {
-            this.state = State.SCRIPT_DATA_END_TAG_NAME;
-            this._stateScriptDataEndTagName(cp);
-        }
-        else {
-            this._emitChars('</');
-            this.state = State.SCRIPT_DATA;
-            this._stateScriptData(cp);
-        }
-    }
-    // Script data end tag name state
-    //------------------------------------------------------------------
-    _stateScriptDataEndTagName(cp) {
-        if (this.handleSpecialEndTag(cp)) {
-            this._emitChars('</');
-            this.state = State.SCRIPT_DATA;
-            this._stateScriptData(cp);
-        }
-    }
-    // Script data escape start state
-    //------------------------------------------------------------------
-    _stateScriptDataEscapeStart(cp) {
-        if (cp === unicode_js_1.CODE_POINTS.HYPHEN_MINUS) {
-            this.state = State.SCRIPT_DATA_ESCAPE_START_DASH;
-            this._emitChars('-');
-        }
-        else {
-            this.state = State.SCRIPT_DATA;
-            this._stateScriptData(cp);
-        }
-    }
-    // Script data escape start dash state
-    //------------------------------------------------------------------
-    _stateScriptDataEscapeStartDash(cp) {
-        if (cp === unicode_js_1.CODE_POINTS.HYPHEN_MINUS) {
-            this.state = State.SCRIPT_DATA_ESCAPED_DASH_DASH;
-            this._emitChars('-');
-        }
-        else {
-            this.state = State.SCRIPT_DATA;
-            this._stateScriptData(cp);
-        }
-    }
-    // Script data escaped state
-    //------------------------------------------------------------------
-    _stateScriptDataEscaped(cp) {
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.HYPHEN_MINUS: {
-                this.state = State.SCRIPT_DATA_ESCAPED_DASH;
-                this._emitChars('-');
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.LESS_THAN_SIGN: {
-                this.state = State.SCRIPT_DATA_ESCAPED_LESS_THAN_SIGN;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.NULL: {
-                this._err(error_codes_js_1.ERR.unexpectedNullCharacter);
-                this._emitChars(unicode_js_1.REPLACEMENT_CHARACTER);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInScriptHtmlCommentLikeText);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                this._emitCodePoint(cp);
-            }
-        }
-    }
-    // Script data escaped dash state
-    //------------------------------------------------------------------
-    _stateScriptDataEscapedDash(cp) {
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.HYPHEN_MINUS: {
-                this.state = State.SCRIPT_DATA_ESCAPED_DASH_DASH;
-                this._emitChars('-');
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.LESS_THAN_SIGN: {
-                this.state = State.SCRIPT_DATA_ESCAPED_LESS_THAN_SIGN;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.NULL: {
-                this._err(error_codes_js_1.ERR.unexpectedNullCharacter);
-                this.state = State.SCRIPT_DATA_ESCAPED;
-                this._emitChars(unicode_js_1.REPLACEMENT_CHARACTER);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInScriptHtmlCommentLikeText);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                this.state = State.SCRIPT_DATA_ESCAPED;
-                this._emitCodePoint(cp);
-            }
-        }
-    }
-    // Script data escaped dash dash state
-    //------------------------------------------------------------------
-    _stateScriptDataEscapedDashDash(cp) {
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.HYPHEN_MINUS: {
-                this._emitChars('-');
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.LESS_THAN_SIGN: {
-                this.state = State.SCRIPT_DATA_ESCAPED_LESS_THAN_SIGN;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this.state = State.SCRIPT_DATA;
-                this._emitChars('>');
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.NULL: {
-                this._err(error_codes_js_1.ERR.unexpectedNullCharacter);
-                this.state = State.SCRIPT_DATA_ESCAPED;
-                this._emitChars(unicode_js_1.REPLACEMENT_CHARACTER);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInScriptHtmlCommentLikeText);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                this.state = State.SCRIPT_DATA_ESCAPED;
-                this._emitCodePoint(cp);
-            }
-        }
-    }
-    // Script data escaped less-than sign state
-    //------------------------------------------------------------------
-    _stateScriptDataEscapedLessThanSign(cp) {
-        if (cp === unicode_js_1.CODE_POINTS.SOLIDUS) {
-            this.state = State.SCRIPT_DATA_ESCAPED_END_TAG_OPEN;
-        }
-        else if (isAsciiLetter(cp)) {
-            this._emitChars('<');
-            this.state = State.SCRIPT_DATA_DOUBLE_ESCAPE_START;
-            this._stateScriptDataDoubleEscapeStart(cp);
-        }
-        else {
-            this._emitChars('<');
-            this.state = State.SCRIPT_DATA_ESCAPED;
-            this._stateScriptDataEscaped(cp);
-        }
-    }
-    // Script data escaped end tag open state
-    //------------------------------------------------------------------
-    _stateScriptDataEscapedEndTagOpen(cp) {
-        if (isAsciiLetter(cp)) {
-            this.state = State.SCRIPT_DATA_ESCAPED_END_TAG_NAME;
-            this._stateScriptDataEscapedEndTagName(cp);
-        }
-        else {
-            this._emitChars('</');
-            this.state = State.SCRIPT_DATA_ESCAPED;
-            this._stateScriptDataEscaped(cp);
-        }
-    }
-    // Script data escaped end tag name state
-    //------------------------------------------------------------------
-    _stateScriptDataEscapedEndTagName(cp) {
-        if (this.handleSpecialEndTag(cp)) {
-            this._emitChars('</');
-            this.state = State.SCRIPT_DATA_ESCAPED;
-            this._stateScriptDataEscaped(cp);
-        }
-    }
-    // Script data double escape start state
-    //------------------------------------------------------------------
-    _stateScriptDataDoubleEscapeStart(cp) {
-        if (this.preprocessor.startsWith(unicode_js_1.SEQUENCES.SCRIPT, false) &&
-            isScriptDataDoubleEscapeSequenceEnd(this.preprocessor.peek(unicode_js_1.SEQUENCES.SCRIPT.length))) {
-            this._emitCodePoint(cp);
-            for (let i = 0; i < unicode_js_1.SEQUENCES.SCRIPT.length; i++) {
-                this._emitCodePoint(this._consume());
-            }
-            this.state = State.SCRIPT_DATA_DOUBLE_ESCAPED;
-        }
-        else if (!this._ensureHibernation()) {
-            this.state = State.SCRIPT_DATA_ESCAPED;
-            this._stateScriptDataEscaped(cp);
-        }
-    }
-    // Script data double escaped state
-    //------------------------------------------------------------------
-    _stateScriptDataDoubleEscaped(cp) {
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.HYPHEN_MINUS: {
-                this.state = State.SCRIPT_DATA_DOUBLE_ESCAPED_DASH;
-                this._emitChars('-');
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.LESS_THAN_SIGN: {
-                this.state = State.SCRIPT_DATA_DOUBLE_ESCAPED_LESS_THAN_SIGN;
-                this._emitChars('<');
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.NULL: {
-                this._err(error_codes_js_1.ERR.unexpectedNullCharacter);
-                this._emitChars(unicode_js_1.REPLACEMENT_CHARACTER);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInScriptHtmlCommentLikeText);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                this._emitCodePoint(cp);
-            }
-        }
-    }
-    // Script data double escaped dash state
-    //------------------------------------------------------------------
-    _stateScriptDataDoubleEscapedDash(cp) {
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.HYPHEN_MINUS: {
-                this.state = State.SCRIPT_DATA_DOUBLE_ESCAPED_DASH_DASH;
-                this._emitChars('-');
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.LESS_THAN_SIGN: {
-                this.state = State.SCRIPT_DATA_DOUBLE_ESCAPED_LESS_THAN_SIGN;
-                this._emitChars('<');
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.NULL: {
-                this._err(error_codes_js_1.ERR.unexpectedNullCharacter);
-                this.state = State.SCRIPT_DATA_DOUBLE_ESCAPED;
-                this._emitChars(unicode_js_1.REPLACEMENT_CHARACTER);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInScriptHtmlCommentLikeText);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                this.state = State.SCRIPT_DATA_DOUBLE_ESCAPED;
-                this._emitCodePoint(cp);
-            }
-        }
-    }
-    // Script data double escaped dash dash state
-    //------------------------------------------------------------------
-    _stateScriptDataDoubleEscapedDashDash(cp) {
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.HYPHEN_MINUS: {
-                this._emitChars('-');
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.LESS_THAN_SIGN: {
-                this.state = State.SCRIPT_DATA_DOUBLE_ESCAPED_LESS_THAN_SIGN;
-                this._emitChars('<');
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this.state = State.SCRIPT_DATA;
-                this._emitChars('>');
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.NULL: {
-                this._err(error_codes_js_1.ERR.unexpectedNullCharacter);
-                this.state = State.SCRIPT_DATA_DOUBLE_ESCAPED;
-                this._emitChars(unicode_js_1.REPLACEMENT_CHARACTER);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInScriptHtmlCommentLikeText);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                this.state = State.SCRIPT_DATA_DOUBLE_ESCAPED;
-                this._emitCodePoint(cp);
-            }
-        }
-    }
-    // Script data double escaped less-than sign state
-    //------------------------------------------------------------------
-    _stateScriptDataDoubleEscapedLessThanSign(cp) {
-        if (cp === unicode_js_1.CODE_POINTS.SOLIDUS) {
-            this.state = State.SCRIPT_DATA_DOUBLE_ESCAPE_END;
-            this._emitChars('/');
-        }
-        else {
-            this.state = State.SCRIPT_DATA_DOUBLE_ESCAPED;
-            this._stateScriptDataDoubleEscaped(cp);
-        }
-    }
-    // Script data double escape end state
-    //------------------------------------------------------------------
-    _stateScriptDataDoubleEscapeEnd(cp) {
-        if (this.preprocessor.startsWith(unicode_js_1.SEQUENCES.SCRIPT, false) &&
-            isScriptDataDoubleEscapeSequenceEnd(this.preprocessor.peek(unicode_js_1.SEQUENCES.SCRIPT.length))) {
-            this._emitCodePoint(cp);
-            for (let i = 0; i < unicode_js_1.SEQUENCES.SCRIPT.length; i++) {
-                this._emitCodePoint(this._consume());
-            }
-            this.state = State.SCRIPT_DATA_ESCAPED;
-        }
-        else if (!this._ensureHibernation()) {
-            this.state = State.SCRIPT_DATA_DOUBLE_ESCAPED;
-            this._stateScriptDataDoubleEscaped(cp);
-        }
-    }
-    // Before attribute name state
-    //------------------------------------------------------------------
-    _stateBeforeAttributeName(cp) {
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.SPACE:
-            case unicode_js_1.CODE_POINTS.LINE_FEED:
-            case unicode_js_1.CODE_POINTS.TABULATION:
-            case unicode_js_1.CODE_POINTS.FORM_FEED: {
-                // Ignore whitespace
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.SOLIDUS:
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN:
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this.state = State.AFTER_ATTRIBUTE_NAME;
-                this._stateAfterAttributeName(cp);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EQUALS_SIGN: {
-                this._err(error_codes_js_1.ERR.unexpectedEqualsSignBeforeAttributeName);
-                this._createAttr('=');
-                this.state = State.ATTRIBUTE_NAME;
-                break;
-            }
-            default: {
-                this._createAttr('');
-                this.state = State.ATTRIBUTE_NAME;
-                this._stateAttributeName(cp);
-            }
-        }
-    }
-    // Attribute name state
-    //------------------------------------------------------------------
-    _stateAttributeName(cp) {
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.SPACE:
-            case unicode_js_1.CODE_POINTS.LINE_FEED:
-            case unicode_js_1.CODE_POINTS.TABULATION:
-            case unicode_js_1.CODE_POINTS.FORM_FEED:
-            case unicode_js_1.CODE_POINTS.SOLIDUS:
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN:
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._leaveAttrName();
-                this.state = State.AFTER_ATTRIBUTE_NAME;
-                this._stateAfterAttributeName(cp);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EQUALS_SIGN: {
-                this._leaveAttrName();
-                this.state = State.BEFORE_ATTRIBUTE_VALUE;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.QUOTATION_MARK:
-            case unicode_js_1.CODE_POINTS.APOSTROPHE:
-            case unicode_js_1.CODE_POINTS.LESS_THAN_SIGN: {
-                this._err(error_codes_js_1.ERR.unexpectedCharacterInAttributeName);
-                this.currentAttr.name += String.fromCodePoint(cp);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.NULL: {
-                this._err(error_codes_js_1.ERR.unexpectedNullCharacter);
-                this.currentAttr.name += unicode_js_1.REPLACEMENT_CHARACTER;
-                break;
-            }
-            default: {
-                this.currentAttr.name += String.fromCodePoint(isAsciiUpper(cp) ? toAsciiLower(cp) : cp);
-            }
-        }
-    }
-    // After attribute name state
-    //------------------------------------------------------------------
-    _stateAfterAttributeName(cp) {
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.SPACE:
-            case unicode_js_1.CODE_POINTS.LINE_FEED:
-            case unicode_js_1.CODE_POINTS.TABULATION:
-            case unicode_js_1.CODE_POINTS.FORM_FEED: {
-                // Ignore whitespace
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.SOLIDUS: {
-                this.state = State.SELF_CLOSING_START_TAG;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EQUALS_SIGN: {
-                this.state = State.BEFORE_ATTRIBUTE_VALUE;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this.state = State.DATA;
-                this.emitCurrentTagToken();
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInTag);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                this._createAttr('');
-                this.state = State.ATTRIBUTE_NAME;
-                this._stateAttributeName(cp);
-            }
-        }
-    }
-    // Before attribute value state
-    //------------------------------------------------------------------
-    _stateBeforeAttributeValue(cp) {
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.SPACE:
-            case unicode_js_1.CODE_POINTS.LINE_FEED:
-            case unicode_js_1.CODE_POINTS.TABULATION:
-            case unicode_js_1.CODE_POINTS.FORM_FEED: {
-                // Ignore whitespace
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.QUOTATION_MARK: {
-                this.state = State.ATTRIBUTE_VALUE_DOUBLE_QUOTED;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.APOSTROPHE: {
-                this.state = State.ATTRIBUTE_VALUE_SINGLE_QUOTED;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this._err(error_codes_js_1.ERR.missingAttributeValue);
-                this.state = State.DATA;
-                this.emitCurrentTagToken();
-                break;
-            }
-            default: {
-                this.state = State.ATTRIBUTE_VALUE_UNQUOTED;
-                this._stateAttributeValueUnquoted(cp);
-            }
-        }
-    }
-    // Attribute value (double-quoted) state
-    //------------------------------------------------------------------
-    _stateAttributeValueDoubleQuoted(cp) {
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.QUOTATION_MARK: {
-                this.state = State.AFTER_ATTRIBUTE_VALUE_QUOTED;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.AMPERSAND: {
-                this.returnState = State.ATTRIBUTE_VALUE_DOUBLE_QUOTED;
-                this.state = State.CHARACTER_REFERENCE;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.NULL: {
-                this._err(error_codes_js_1.ERR.unexpectedNullCharacter);
-                this.currentAttr.value += unicode_js_1.REPLACEMENT_CHARACTER;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInTag);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                this.currentAttr.value += String.fromCodePoint(cp);
-            }
-        }
-    }
-    // Attribute value (single-quoted) state
-    //------------------------------------------------------------------
-    _stateAttributeValueSingleQuoted(cp) {
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.APOSTROPHE: {
-                this.state = State.AFTER_ATTRIBUTE_VALUE_QUOTED;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.AMPERSAND: {
-                this.returnState = State.ATTRIBUTE_VALUE_SINGLE_QUOTED;
-                this.state = State.CHARACTER_REFERENCE;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.NULL: {
-                this._err(error_codes_js_1.ERR.unexpectedNullCharacter);
-                this.currentAttr.value += unicode_js_1.REPLACEMENT_CHARACTER;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInTag);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                this.currentAttr.value += String.fromCodePoint(cp);
-            }
-        }
-    }
-    // Attribute value (unquoted) state
-    //------------------------------------------------------------------
-    _stateAttributeValueUnquoted(cp) {
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.SPACE:
-            case unicode_js_1.CODE_POINTS.LINE_FEED:
-            case unicode_js_1.CODE_POINTS.TABULATION:
-            case unicode_js_1.CODE_POINTS.FORM_FEED: {
-                this._leaveAttrValue();
-                this.state = State.BEFORE_ATTRIBUTE_NAME;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.AMPERSAND: {
-                this.returnState = State.ATTRIBUTE_VALUE_UNQUOTED;
-                this.state = State.CHARACTER_REFERENCE;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this._leaveAttrValue();
-                this.state = State.DATA;
-                this.emitCurrentTagToken();
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.NULL: {
-                this._err(error_codes_js_1.ERR.unexpectedNullCharacter);
-                this.currentAttr.value += unicode_js_1.REPLACEMENT_CHARACTER;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.QUOTATION_MARK:
-            case unicode_js_1.CODE_POINTS.APOSTROPHE:
-            case unicode_js_1.CODE_POINTS.LESS_THAN_SIGN:
-            case unicode_js_1.CODE_POINTS.EQUALS_SIGN:
-            case unicode_js_1.CODE_POINTS.GRAVE_ACCENT: {
-                this._err(error_codes_js_1.ERR.unexpectedCharacterInUnquotedAttributeValue);
-                this.currentAttr.value += String.fromCodePoint(cp);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInTag);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                this.currentAttr.value += String.fromCodePoint(cp);
-            }
-        }
-    }
-    // After attribute value (quoted) state
-    //------------------------------------------------------------------
-    _stateAfterAttributeValueQuoted(cp) {
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.SPACE:
-            case unicode_js_1.CODE_POINTS.LINE_FEED:
-            case unicode_js_1.CODE_POINTS.TABULATION:
-            case unicode_js_1.CODE_POINTS.FORM_FEED: {
-                this._leaveAttrValue();
-                this.state = State.BEFORE_ATTRIBUTE_NAME;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.SOLIDUS: {
-                this._leaveAttrValue();
-                this.state = State.SELF_CLOSING_START_TAG;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this._leaveAttrValue();
-                this.state = State.DATA;
-                this.emitCurrentTagToken();
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInTag);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                this._err(error_codes_js_1.ERR.missingWhitespaceBetweenAttributes);
-                this.state = State.BEFORE_ATTRIBUTE_NAME;
-                this._stateBeforeAttributeName(cp);
-            }
-        }
-    }
-    // Self-closing start tag state
-    //------------------------------------------------------------------
-    _stateSelfClosingStartTag(cp) {
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                const token = this.currentToken;
-                token.selfClosing = true;
-                this.state = State.DATA;
-                this.emitCurrentTagToken();
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInTag);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                this._err(error_codes_js_1.ERR.unexpectedSolidusInTag);
-                this.state = State.BEFORE_ATTRIBUTE_NAME;
-                this._stateBeforeAttributeName(cp);
-            }
-        }
-    }
-    // Bogus comment state
-    //------------------------------------------------------------------
-    _stateBogusComment(cp) {
-        const token = this.currentToken;
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this.state = State.DATA;
-                this.emitCurrentComment(token);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this.emitCurrentComment(token);
-                this._emitEOFToken();
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.NULL: {
-                this._err(error_codes_js_1.ERR.unexpectedNullCharacter);
-                token.data += unicode_js_1.REPLACEMENT_CHARACTER;
-                break;
-            }
-            default: {
-                token.data += String.fromCodePoint(cp);
-            }
-        }
-    }
-    // Markup declaration open state
-    //------------------------------------------------------------------
-    _stateMarkupDeclarationOpen(cp) {
-        if (this._consumeSequenceIfMatch(unicode_js_1.SEQUENCES.DASH_DASH, true)) {
-            this._createCommentToken(unicode_js_1.SEQUENCES.DASH_DASH.length + 1);
-            this.state = State.COMMENT_START;
-        }
-        else if (this._consumeSequenceIfMatch(unicode_js_1.SEQUENCES.DOCTYPE, false)) {
-            // NOTE: Doctypes tokens are created without fixed offsets. We keep track of the moment a doctype *might* start here.
-            this.currentLocation = this.getCurrentLocation(unicode_js_1.SEQUENCES.DOCTYPE.length + 1);
-            this.state = State.DOCTYPE;
-        }
-        else if (this._consumeSequenceIfMatch(unicode_js_1.SEQUENCES.CDATA_START, true)) {
-            if (this.inForeignNode) {
-                this.state = State.CDATA_SECTION;
-            }
-            else {
-                this._err(error_codes_js_1.ERR.cdataInHtmlContent);
-                this._createCommentToken(unicode_js_1.SEQUENCES.CDATA_START.length + 1);
-                this.currentToken.data = '[CDATA[';
-                this.state = State.BOGUS_COMMENT;
-            }
-        }
-        //NOTE: Sequence lookups can be abrupted by hibernation. In that case, lookup
-        //results are no longer valid and we will need to start over.
-        else if (!this._ensureHibernation()) {
-            this._err(error_codes_js_1.ERR.incorrectlyOpenedComment);
-            this._createCommentToken(2);
-            this.state = State.BOGUS_COMMENT;
-            this._stateBogusComment(cp);
-        }
-    }
-    // Comment start state
-    //------------------------------------------------------------------
-    _stateCommentStart(cp) {
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.HYPHEN_MINUS: {
-                this.state = State.COMMENT_START_DASH;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this._err(error_codes_js_1.ERR.abruptClosingOfEmptyComment);
-                this.state = State.DATA;
-                const token = this.currentToken;
-                this.emitCurrentComment(token);
-                break;
-            }
-            default: {
-                this.state = State.COMMENT;
-                this._stateComment(cp);
-            }
-        }
-    }
-    // Comment start dash state
-    //------------------------------------------------------------------
-    _stateCommentStartDash(cp) {
-        const token = this.currentToken;
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.HYPHEN_MINUS: {
-                this.state = State.COMMENT_END;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this._err(error_codes_js_1.ERR.abruptClosingOfEmptyComment);
-                this.state = State.DATA;
-                this.emitCurrentComment(token);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInComment);
-                this.emitCurrentComment(token);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                token.data += '-';
-                this.state = State.COMMENT;
-                this._stateComment(cp);
-            }
-        }
-    }
-    // Comment state
-    //------------------------------------------------------------------
-    _stateComment(cp) {
-        const token = this.currentToken;
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.HYPHEN_MINUS: {
-                this.state = State.COMMENT_END_DASH;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.LESS_THAN_SIGN: {
-                token.data += '<';
-                this.state = State.COMMENT_LESS_THAN_SIGN;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.NULL: {
-                this._err(error_codes_js_1.ERR.unexpectedNullCharacter);
-                token.data += unicode_js_1.REPLACEMENT_CHARACTER;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInComment);
-                this.emitCurrentComment(token);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                token.data += String.fromCodePoint(cp);
-            }
-        }
-    }
-    // Comment less-than sign state
-    //------------------------------------------------------------------
-    _stateCommentLessThanSign(cp) {
-        const token = this.currentToken;
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.EXCLAMATION_MARK: {
-                token.data += '!';
-                this.state = State.COMMENT_LESS_THAN_SIGN_BANG;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.LESS_THAN_SIGN: {
-                token.data += '<';
-                break;
-            }
-            default: {
-                this.state = State.COMMENT;
-                this._stateComment(cp);
-            }
-        }
-    }
-    // Comment less-than sign bang state
-    //------------------------------------------------------------------
-    _stateCommentLessThanSignBang(cp) {
-        if (cp === unicode_js_1.CODE_POINTS.HYPHEN_MINUS) {
-            this.state = State.COMMENT_LESS_THAN_SIGN_BANG_DASH;
-        }
-        else {
-            this.state = State.COMMENT;
-            this._stateComment(cp);
-        }
-    }
-    // Comment less-than sign bang dash state
-    //------------------------------------------------------------------
-    _stateCommentLessThanSignBangDash(cp) {
-        if (cp === unicode_js_1.CODE_POINTS.HYPHEN_MINUS) {
-            this.state = State.COMMENT_LESS_THAN_SIGN_BANG_DASH_DASH;
-        }
-        else {
-            this.state = State.COMMENT_END_DASH;
-            this._stateCommentEndDash(cp);
-        }
-    }
-    // Comment less-than sign bang dash dash state
-    //------------------------------------------------------------------
-    _stateCommentLessThanSignBangDashDash(cp) {
-        if (cp !== unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN && cp !== unicode_js_1.CODE_POINTS.EOF) {
-            this._err(error_codes_js_1.ERR.nestedComment);
-        }
-        this.state = State.COMMENT_END;
-        this._stateCommentEnd(cp);
-    }
-    // Comment end dash state
-    //------------------------------------------------------------------
-    _stateCommentEndDash(cp) {
-        const token = this.currentToken;
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.HYPHEN_MINUS: {
-                this.state = State.COMMENT_END;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInComment);
-                this.emitCurrentComment(token);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                token.data += '-';
-                this.state = State.COMMENT;
-                this._stateComment(cp);
-            }
-        }
-    }
-    // Comment end state
-    //------------------------------------------------------------------
-    _stateCommentEnd(cp) {
-        const token = this.currentToken;
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this.state = State.DATA;
-                this.emitCurrentComment(token);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EXCLAMATION_MARK: {
-                this.state = State.COMMENT_END_BANG;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.HYPHEN_MINUS: {
-                token.data += '-';
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInComment);
-                this.emitCurrentComment(token);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                token.data += '--';
-                this.state = State.COMMENT;
-                this._stateComment(cp);
-            }
-        }
-    }
-    // Comment end bang state
-    //------------------------------------------------------------------
-    _stateCommentEndBang(cp) {
-        const token = this.currentToken;
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.HYPHEN_MINUS: {
-                token.data += '--!';
-                this.state = State.COMMENT_END_DASH;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this._err(error_codes_js_1.ERR.incorrectlyClosedComment);
-                this.state = State.DATA;
-                this.emitCurrentComment(token);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInComment);
-                this.emitCurrentComment(token);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                token.data += '--!';
-                this.state = State.COMMENT;
-                this._stateComment(cp);
-            }
-        }
-    }
-    // DOCTYPE state
-    //------------------------------------------------------------------
-    _stateDoctype(cp) {
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.SPACE:
-            case unicode_js_1.CODE_POINTS.LINE_FEED:
-            case unicode_js_1.CODE_POINTS.TABULATION:
-            case unicode_js_1.CODE_POINTS.FORM_FEED: {
-                this.state = State.BEFORE_DOCTYPE_NAME;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this.state = State.BEFORE_DOCTYPE_NAME;
-                this._stateBeforeDoctypeName(cp);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInDoctype);
-                this._createDoctypeToken(null);
-                const token = this.currentToken;
-                token.forceQuirks = true;
-                this.emitCurrentDoctype(token);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                this._err(error_codes_js_1.ERR.missingWhitespaceBeforeDoctypeName);
-                this.state = State.BEFORE_DOCTYPE_NAME;
-                this._stateBeforeDoctypeName(cp);
-            }
-        }
-    }
-    // Before DOCTYPE name state
-    //------------------------------------------------------------------
-    _stateBeforeDoctypeName(cp) {
-        if (isAsciiUpper(cp)) {
-            this._createDoctypeToken(String.fromCharCode(toAsciiLower(cp)));
-            this.state = State.DOCTYPE_NAME;
-        }
-        else
-            switch (cp) {
-                case unicode_js_1.CODE_POINTS.SPACE:
-                case unicode_js_1.CODE_POINTS.LINE_FEED:
-                case unicode_js_1.CODE_POINTS.TABULATION:
-                case unicode_js_1.CODE_POINTS.FORM_FEED: {
-                    // Ignore whitespace
-                    break;
-                }
-                case unicode_js_1.CODE_POINTS.NULL: {
-                    this._err(error_codes_js_1.ERR.unexpectedNullCharacter);
-                    this._createDoctypeToken(unicode_js_1.REPLACEMENT_CHARACTER);
-                    this.state = State.DOCTYPE_NAME;
-                    break;
-                }
-                case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                    this._err(error_codes_js_1.ERR.missingDoctypeName);
-                    this._createDoctypeToken(null);
-                    const token = this.currentToken;
-                    token.forceQuirks = true;
-                    this.emitCurrentDoctype(token);
-                    this.state = State.DATA;
-                    break;
-                }
-                case unicode_js_1.CODE_POINTS.EOF: {
-                    this._err(error_codes_js_1.ERR.eofInDoctype);
-                    this._createDoctypeToken(null);
-                    const token = this.currentToken;
-                    token.forceQuirks = true;
-                    this.emitCurrentDoctype(token);
-                    this._emitEOFToken();
-                    break;
-                }
-                default: {
-                    this._createDoctypeToken(String.fromCodePoint(cp));
-                    this.state = State.DOCTYPE_NAME;
-                }
-            }
-    }
-    // DOCTYPE name state
-    //------------------------------------------------------------------
-    _stateDoctypeName(cp) {
-        const token = this.currentToken;
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.SPACE:
-            case unicode_js_1.CODE_POINTS.LINE_FEED:
-            case unicode_js_1.CODE_POINTS.TABULATION:
-            case unicode_js_1.CODE_POINTS.FORM_FEED: {
-                this.state = State.AFTER_DOCTYPE_NAME;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this.state = State.DATA;
-                this.emitCurrentDoctype(token);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.NULL: {
-                this._err(error_codes_js_1.ERR.unexpectedNullCharacter);
-                token.name += unicode_js_1.REPLACEMENT_CHARACTER;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInDoctype);
-                token.forceQuirks = true;
-                this.emitCurrentDoctype(token);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                token.name += String.fromCodePoint(isAsciiUpper(cp) ? toAsciiLower(cp) : cp);
-            }
-        }
-    }
-    // After DOCTYPE name state
-    //------------------------------------------------------------------
-    _stateAfterDoctypeName(cp) {
-        const token = this.currentToken;
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.SPACE:
-            case unicode_js_1.CODE_POINTS.LINE_FEED:
-            case unicode_js_1.CODE_POINTS.TABULATION:
-            case unicode_js_1.CODE_POINTS.FORM_FEED: {
-                // Ignore whitespace
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this.state = State.DATA;
-                this.emitCurrentDoctype(token);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInDoctype);
-                token.forceQuirks = true;
-                this.emitCurrentDoctype(token);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                if (this._consumeSequenceIfMatch(unicode_js_1.SEQUENCES.PUBLIC, false)) {
-                    this.state = State.AFTER_DOCTYPE_PUBLIC_KEYWORD;
-                }
-                else if (this._consumeSequenceIfMatch(unicode_js_1.SEQUENCES.SYSTEM, false)) {
-                    this.state = State.AFTER_DOCTYPE_SYSTEM_KEYWORD;
-                }
-                //NOTE: sequence lookup can be abrupted by hibernation. In that case lookup
-                //results are no longer valid and we will need to start over.
-                else if (!this._ensureHibernation()) {
-                    this._err(error_codes_js_1.ERR.invalidCharacterSequenceAfterDoctypeName);
-                    token.forceQuirks = true;
-                    this.state = State.BOGUS_DOCTYPE;
-                    this._stateBogusDoctype(cp);
-                }
-            }
-        }
-    }
-    // After DOCTYPE public keyword state
-    //------------------------------------------------------------------
-    _stateAfterDoctypePublicKeyword(cp) {
-        const token = this.currentToken;
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.SPACE:
-            case unicode_js_1.CODE_POINTS.LINE_FEED:
-            case unicode_js_1.CODE_POINTS.TABULATION:
-            case unicode_js_1.CODE_POINTS.FORM_FEED: {
-                this.state = State.BEFORE_DOCTYPE_PUBLIC_IDENTIFIER;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.QUOTATION_MARK: {
-                this._err(error_codes_js_1.ERR.missingWhitespaceAfterDoctypePublicKeyword);
-                token.publicId = '';
-                this.state = State.DOCTYPE_PUBLIC_IDENTIFIER_DOUBLE_QUOTED;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.APOSTROPHE: {
-                this._err(error_codes_js_1.ERR.missingWhitespaceAfterDoctypePublicKeyword);
-                token.publicId = '';
-                this.state = State.DOCTYPE_PUBLIC_IDENTIFIER_SINGLE_QUOTED;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this._err(error_codes_js_1.ERR.missingDoctypePublicIdentifier);
-                token.forceQuirks = true;
-                this.state = State.DATA;
-                this.emitCurrentDoctype(token);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInDoctype);
-                token.forceQuirks = true;
-                this.emitCurrentDoctype(token);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                this._err(error_codes_js_1.ERR.missingQuoteBeforeDoctypePublicIdentifier);
-                token.forceQuirks = true;
-                this.state = State.BOGUS_DOCTYPE;
-                this._stateBogusDoctype(cp);
-            }
-        }
-    }
-    // Before DOCTYPE public identifier state
-    //------------------------------------------------------------------
-    _stateBeforeDoctypePublicIdentifier(cp) {
-        const token = this.currentToken;
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.SPACE:
-            case unicode_js_1.CODE_POINTS.LINE_FEED:
-            case unicode_js_1.CODE_POINTS.TABULATION:
-            case unicode_js_1.CODE_POINTS.FORM_FEED: {
-                // Ignore whitespace
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.QUOTATION_MARK: {
-                token.publicId = '';
-                this.state = State.DOCTYPE_PUBLIC_IDENTIFIER_DOUBLE_QUOTED;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.APOSTROPHE: {
-                token.publicId = '';
-                this.state = State.DOCTYPE_PUBLIC_IDENTIFIER_SINGLE_QUOTED;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this._err(error_codes_js_1.ERR.missingDoctypePublicIdentifier);
-                token.forceQuirks = true;
-                this.state = State.DATA;
-                this.emitCurrentDoctype(token);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInDoctype);
-                token.forceQuirks = true;
-                this.emitCurrentDoctype(token);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                this._err(error_codes_js_1.ERR.missingQuoteBeforeDoctypePublicIdentifier);
-                token.forceQuirks = true;
-                this.state = State.BOGUS_DOCTYPE;
-                this._stateBogusDoctype(cp);
-            }
-        }
-    }
-    // DOCTYPE public identifier (double-quoted) state
-    //------------------------------------------------------------------
-    _stateDoctypePublicIdentifierDoubleQuoted(cp) {
-        const token = this.currentToken;
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.QUOTATION_MARK: {
-                this.state = State.AFTER_DOCTYPE_PUBLIC_IDENTIFIER;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.NULL: {
-                this._err(error_codes_js_1.ERR.unexpectedNullCharacter);
-                token.publicId += unicode_js_1.REPLACEMENT_CHARACTER;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this._err(error_codes_js_1.ERR.abruptDoctypePublicIdentifier);
-                token.forceQuirks = true;
-                this.emitCurrentDoctype(token);
-                this.state = State.DATA;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInDoctype);
-                token.forceQuirks = true;
-                this.emitCurrentDoctype(token);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                token.publicId += String.fromCodePoint(cp);
-            }
-        }
-    }
-    // DOCTYPE public identifier (single-quoted) state
-    //------------------------------------------------------------------
-    _stateDoctypePublicIdentifierSingleQuoted(cp) {
-        const token = this.currentToken;
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.APOSTROPHE: {
-                this.state = State.AFTER_DOCTYPE_PUBLIC_IDENTIFIER;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.NULL: {
-                this._err(error_codes_js_1.ERR.unexpectedNullCharacter);
-                token.publicId += unicode_js_1.REPLACEMENT_CHARACTER;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this._err(error_codes_js_1.ERR.abruptDoctypePublicIdentifier);
-                token.forceQuirks = true;
-                this.emitCurrentDoctype(token);
-                this.state = State.DATA;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInDoctype);
-                token.forceQuirks = true;
-                this.emitCurrentDoctype(token);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                token.publicId += String.fromCodePoint(cp);
-            }
-        }
-    }
-    // After DOCTYPE public identifier state
-    //------------------------------------------------------------------
-    _stateAfterDoctypePublicIdentifier(cp) {
-        const token = this.currentToken;
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.SPACE:
-            case unicode_js_1.CODE_POINTS.LINE_FEED:
-            case unicode_js_1.CODE_POINTS.TABULATION:
-            case unicode_js_1.CODE_POINTS.FORM_FEED: {
-                this.state = State.BETWEEN_DOCTYPE_PUBLIC_AND_SYSTEM_IDENTIFIERS;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this.state = State.DATA;
-                this.emitCurrentDoctype(token);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.QUOTATION_MARK: {
-                this._err(error_codes_js_1.ERR.missingWhitespaceBetweenDoctypePublicAndSystemIdentifiers);
-                token.systemId = '';
-                this.state = State.DOCTYPE_SYSTEM_IDENTIFIER_DOUBLE_QUOTED;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.APOSTROPHE: {
-                this._err(error_codes_js_1.ERR.missingWhitespaceBetweenDoctypePublicAndSystemIdentifiers);
-                token.systemId = '';
-                this.state = State.DOCTYPE_SYSTEM_IDENTIFIER_SINGLE_QUOTED;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInDoctype);
-                token.forceQuirks = true;
-                this.emitCurrentDoctype(token);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                this._err(error_codes_js_1.ERR.missingQuoteBeforeDoctypeSystemIdentifier);
-                token.forceQuirks = true;
-                this.state = State.BOGUS_DOCTYPE;
-                this._stateBogusDoctype(cp);
-            }
-        }
-    }
-    // Between DOCTYPE public and system identifiers state
-    //------------------------------------------------------------------
-    _stateBetweenDoctypePublicAndSystemIdentifiers(cp) {
-        const token = this.currentToken;
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.SPACE:
-            case unicode_js_1.CODE_POINTS.LINE_FEED:
-            case unicode_js_1.CODE_POINTS.TABULATION:
-            case unicode_js_1.CODE_POINTS.FORM_FEED: {
-                // Ignore whitespace
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this.emitCurrentDoctype(token);
-                this.state = State.DATA;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.QUOTATION_MARK: {
-                token.systemId = '';
-                this.state = State.DOCTYPE_SYSTEM_IDENTIFIER_DOUBLE_QUOTED;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.APOSTROPHE: {
-                token.systemId = '';
-                this.state = State.DOCTYPE_SYSTEM_IDENTIFIER_SINGLE_QUOTED;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInDoctype);
-                token.forceQuirks = true;
-                this.emitCurrentDoctype(token);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                this._err(error_codes_js_1.ERR.missingQuoteBeforeDoctypeSystemIdentifier);
-                token.forceQuirks = true;
-                this.state = State.BOGUS_DOCTYPE;
-                this._stateBogusDoctype(cp);
-            }
-        }
-    }
-    // After DOCTYPE system keyword state
-    //------------------------------------------------------------------
-    _stateAfterDoctypeSystemKeyword(cp) {
-        const token = this.currentToken;
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.SPACE:
-            case unicode_js_1.CODE_POINTS.LINE_FEED:
-            case unicode_js_1.CODE_POINTS.TABULATION:
-            case unicode_js_1.CODE_POINTS.FORM_FEED: {
-                this.state = State.BEFORE_DOCTYPE_SYSTEM_IDENTIFIER;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.QUOTATION_MARK: {
-                this._err(error_codes_js_1.ERR.missingWhitespaceAfterDoctypeSystemKeyword);
-                token.systemId = '';
-                this.state = State.DOCTYPE_SYSTEM_IDENTIFIER_DOUBLE_QUOTED;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.APOSTROPHE: {
-                this._err(error_codes_js_1.ERR.missingWhitespaceAfterDoctypeSystemKeyword);
-                token.systemId = '';
-                this.state = State.DOCTYPE_SYSTEM_IDENTIFIER_SINGLE_QUOTED;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this._err(error_codes_js_1.ERR.missingDoctypeSystemIdentifier);
-                token.forceQuirks = true;
-                this.state = State.DATA;
-                this.emitCurrentDoctype(token);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInDoctype);
-                token.forceQuirks = true;
-                this.emitCurrentDoctype(token);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                this._err(error_codes_js_1.ERR.missingQuoteBeforeDoctypeSystemIdentifier);
-                token.forceQuirks = true;
-                this.state = State.BOGUS_DOCTYPE;
-                this._stateBogusDoctype(cp);
-            }
-        }
-    }
-    // Before DOCTYPE system identifier state
-    //------------------------------------------------------------------
-    _stateBeforeDoctypeSystemIdentifier(cp) {
-        const token = this.currentToken;
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.SPACE:
-            case unicode_js_1.CODE_POINTS.LINE_FEED:
-            case unicode_js_1.CODE_POINTS.TABULATION:
-            case unicode_js_1.CODE_POINTS.FORM_FEED: {
-                // Ignore whitespace
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.QUOTATION_MARK: {
-                token.systemId = '';
-                this.state = State.DOCTYPE_SYSTEM_IDENTIFIER_DOUBLE_QUOTED;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.APOSTROPHE: {
-                token.systemId = '';
-                this.state = State.DOCTYPE_SYSTEM_IDENTIFIER_SINGLE_QUOTED;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this._err(error_codes_js_1.ERR.missingDoctypeSystemIdentifier);
-                token.forceQuirks = true;
-                this.state = State.DATA;
-                this.emitCurrentDoctype(token);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInDoctype);
-                token.forceQuirks = true;
-                this.emitCurrentDoctype(token);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                this._err(error_codes_js_1.ERR.missingQuoteBeforeDoctypeSystemIdentifier);
-                token.forceQuirks = true;
-                this.state = State.BOGUS_DOCTYPE;
-                this._stateBogusDoctype(cp);
-            }
-        }
-    }
-    // DOCTYPE system identifier (double-quoted) state
-    //------------------------------------------------------------------
-    _stateDoctypeSystemIdentifierDoubleQuoted(cp) {
-        const token = this.currentToken;
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.QUOTATION_MARK: {
-                this.state = State.AFTER_DOCTYPE_SYSTEM_IDENTIFIER;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.NULL: {
-                this._err(error_codes_js_1.ERR.unexpectedNullCharacter);
-                token.systemId += unicode_js_1.REPLACEMENT_CHARACTER;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this._err(error_codes_js_1.ERR.abruptDoctypeSystemIdentifier);
-                token.forceQuirks = true;
-                this.emitCurrentDoctype(token);
-                this.state = State.DATA;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInDoctype);
-                token.forceQuirks = true;
-                this.emitCurrentDoctype(token);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                token.systemId += String.fromCodePoint(cp);
-            }
-        }
-    }
-    // DOCTYPE system identifier (single-quoted) state
-    //------------------------------------------------------------------
-    _stateDoctypeSystemIdentifierSingleQuoted(cp) {
-        const token = this.currentToken;
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.APOSTROPHE: {
-                this.state = State.AFTER_DOCTYPE_SYSTEM_IDENTIFIER;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.NULL: {
-                this._err(error_codes_js_1.ERR.unexpectedNullCharacter);
-                token.systemId += unicode_js_1.REPLACEMENT_CHARACTER;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this._err(error_codes_js_1.ERR.abruptDoctypeSystemIdentifier);
-                token.forceQuirks = true;
-                this.emitCurrentDoctype(token);
-                this.state = State.DATA;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInDoctype);
-                token.forceQuirks = true;
-                this.emitCurrentDoctype(token);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                token.systemId += String.fromCodePoint(cp);
-            }
-        }
-    }
-    // After DOCTYPE system identifier state
-    //------------------------------------------------------------------
-    _stateAfterDoctypeSystemIdentifier(cp) {
-        const token = this.currentToken;
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.SPACE:
-            case unicode_js_1.CODE_POINTS.LINE_FEED:
-            case unicode_js_1.CODE_POINTS.TABULATION:
-            case unicode_js_1.CODE_POINTS.FORM_FEED: {
-                // Ignore whitespace
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this.emitCurrentDoctype(token);
-                this.state = State.DATA;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInDoctype);
-                token.forceQuirks = true;
-                this.emitCurrentDoctype(token);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                this._err(error_codes_js_1.ERR.unexpectedCharacterAfterDoctypeSystemIdentifier);
-                this.state = State.BOGUS_DOCTYPE;
-                this._stateBogusDoctype(cp);
-            }
-        }
-    }
-    // Bogus DOCTYPE state
-    //------------------------------------------------------------------
-    _stateBogusDoctype(cp) {
-        const token = this.currentToken;
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this.emitCurrentDoctype(token);
-                this.state = State.DATA;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.NULL: {
-                this._err(error_codes_js_1.ERR.unexpectedNullCharacter);
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this.emitCurrentDoctype(token);
-                this._emitEOFToken();
-                break;
-            }
-            default:
-            // Do nothing
-        }
-    }
-    // CDATA section state
-    //------------------------------------------------------------------
-    _stateCdataSection(cp) {
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.RIGHT_SQUARE_BRACKET: {
-                this.state = State.CDATA_SECTION_BRACKET;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.EOF: {
-                this._err(error_codes_js_1.ERR.eofInCdata);
-                this._emitEOFToken();
-                break;
-            }
-            default: {
-                this._emitCodePoint(cp);
-            }
-        }
-    }
-    // CDATA section bracket state
-    //------------------------------------------------------------------
-    _stateCdataSectionBracket(cp) {
-        if (cp === unicode_js_1.CODE_POINTS.RIGHT_SQUARE_BRACKET) {
-            this.state = State.CDATA_SECTION_END;
-        }
-        else {
-            this._emitChars(']');
-            this.state = State.CDATA_SECTION;
-            this._stateCdataSection(cp);
-        }
-    }
-    // CDATA section end state
-    //------------------------------------------------------------------
-    _stateCdataSectionEnd(cp) {
-        switch (cp) {
-            case unicode_js_1.CODE_POINTS.GREATER_THAN_SIGN: {
-                this.state = State.DATA;
-                break;
-            }
-            case unicode_js_1.CODE_POINTS.RIGHT_SQUARE_BRACKET: {
-                this._emitChars(']');
-                break;
-            }
-            default: {
-                this._emitChars(']]');
-                this.state = State.CDATA_SECTION;
-                this._stateCdataSection(cp);
-            }
-        }
-    }
-    // Character reference state
-    //------------------------------------------------------------------
-    _stateCharacterReference(cp) {
-        if (cp === unicode_js_1.CODE_POINTS.NUMBER_SIGN) {
-            this.state = State.NUMERIC_CHARACTER_REFERENCE;
-        }
-        else if (isAsciiAlphaNumeric(cp)) {
-            this.state = State.NAMED_CHARACTER_REFERENCE;
-            this._stateNamedCharacterReference(cp);
-        }
-        else {
-            this._flushCodePointConsumedAsCharacterReference(unicode_js_1.CODE_POINTS.AMPERSAND);
-            this._reconsumeInState(this.returnState, cp);
-        }
-    }
-    // Named character reference state
-    //------------------------------------------------------------------
-    _stateNamedCharacterReference(cp) {
-        const matchResult = this._matchNamedCharacterReference(cp);
-        //NOTE: Matching can be abrupted by hibernation. In that case, match
-        //results are no longer valid and we will need to start over.
-        if (this._ensureHibernation()) {
-            // Stay in the state, try again.
-        }
-        else if (matchResult) {
-            for (let i = 0; i < matchResult.length; i++) {
-                this._flushCodePointConsumedAsCharacterReference(matchResult[i]);
-            }
-            this.state = this.returnState;
-        }
-        else {
-            this._flushCodePointConsumedAsCharacterReference(unicode_js_1.CODE_POINTS.AMPERSAND);
-            this.state = State.AMBIGUOUS_AMPERSAND;
-        }
-    }
-    // Ambiguos ampersand state
-    //------------------------------------------------------------------
-    _stateAmbiguousAmpersand(cp) {
-        if (isAsciiAlphaNumeric(cp)) {
-            this._flushCodePointConsumedAsCharacterReference(cp);
-        }
-        else {
-            if (cp === unicode_js_1.CODE_POINTS.SEMICOLON) {
-                this._err(error_codes_js_1.ERR.unknownNamedCharacterReference);
-            }
-            this._reconsumeInState(this.returnState, cp);
-        }
-    }
-    // Numeric character reference state
-    //------------------------------------------------------------------
-    _stateNumericCharacterReference(cp) {
-        this.charRefCode = 0;
-        if (cp === unicode_js_1.CODE_POINTS.LATIN_SMALL_X || cp === unicode_js_1.CODE_POINTS.LATIN_CAPITAL_X) {
-            this.state = State.HEXADEMICAL_CHARACTER_REFERENCE_START;
-        }
-        // Inlined decimal character reference start state
-        else if (isAsciiDigit(cp)) {
-            this.state = State.DECIMAL_CHARACTER_REFERENCE;
-            this._stateDecimalCharacterReference(cp);
-        }
-        else {
-            this._err(error_codes_js_1.ERR.absenceOfDigitsInNumericCharacterReference);
-            this._flushCodePointConsumedAsCharacterReference(unicode_js_1.CODE_POINTS.AMPERSAND);
-            this._flushCodePointConsumedAsCharacterReference(unicode_js_1.CODE_POINTS.NUMBER_SIGN);
-            this._reconsumeInState(this.returnState, cp);
-        }
-    }
-    // Hexademical character reference start state
-    //------------------------------------------------------------------
-    _stateHexademicalCharacterReferenceStart(cp) {
-        if (isAsciiHexDigit(cp)) {
-            this.state = State.HEXADEMICAL_CHARACTER_REFERENCE;
-            this._stateHexademicalCharacterReference(cp);
-        }
-        else {
-            this._err(error_codes_js_1.ERR.absenceOfDigitsInNumericCharacterReference);
-            this._flushCodePointConsumedAsCharacterReference(unicode_js_1.CODE_POINTS.AMPERSAND);
-            this._flushCodePointConsumedAsCharacterReference(unicode_js_1.CODE_POINTS.NUMBER_SIGN);
-            this._unconsume(2);
-            this.state = this.returnState;
-        }
-    }
-    // Hexademical character reference state
-    //------------------------------------------------------------------
-    _stateHexademicalCharacterReference(cp) {
-        if (isAsciiUpperHexDigit(cp)) {
-            this.charRefCode = this.charRefCode * 16 + cp - 0x37;
-        }
-        else if (isAsciiLowerHexDigit(cp)) {
-            this.charRefCode = this.charRefCode * 16 + cp - 0x57;
-        }
-        else if (isAsciiDigit(cp)) {
-            this.charRefCode = this.charRefCode * 16 + cp - 0x30;
-        }
-        else if (cp === unicode_js_1.CODE_POINTS.SEMICOLON) {
-            this.state = State.NUMERIC_CHARACTER_REFERENCE_END;
-        }
-        else {
-            this._err(error_codes_js_1.ERR.missingSemicolonAfterCharacterReference);
-            this.state = State.NUMERIC_CHARACTER_REFERENCE_END;
-            this._stateNumericCharacterReferenceEnd(cp);
-        }
-    }
-    // Decimal character reference state
-    //------------------------------------------------------------------
-    _stateDecimalCharacterReference(cp) {
-        if (isAsciiDigit(cp)) {
-            this.charRefCode = this.charRefCode * 10 + cp - 0x30;
-        }
-        else if (cp === unicode_js_1.CODE_POINTS.SEMICOLON) {
-            this.state = State.NUMERIC_CHARACTER_REFERENCE_END;
-        }
-        else {
-            this._err(error_codes_js_1.ERR.missingSemicolonAfterCharacterReference);
-            this.state = State.NUMERIC_CHARACTER_REFERENCE_END;
-            this._stateNumericCharacterReferenceEnd(cp);
-        }
-    }
-    // Numeric character reference end state
-    //------------------------------------------------------------------
-    _stateNumericCharacterReferenceEnd(cp) {
-        if (this.charRefCode === unicode_js_1.CODE_POINTS.NULL) {
-            this._err(error_codes_js_1.ERR.nullCharacterReference);
-            this.charRefCode = unicode_js_1.CODE_POINTS.REPLACEMENT_CHARACTER;
-        }
-        else if (this.charRefCode > 1114111) {
-            this._err(error_codes_js_1.ERR.characterReferenceOutsideUnicodeRange);
-            this.charRefCode = unicode_js_1.CODE_POINTS.REPLACEMENT_CHARACTER;
-        }
-        else if ((0, unicode_js_1.isSurrogate)(this.charRefCode)) {
-            this._err(error_codes_js_1.ERR.surrogateCharacterReference);
-            this.charRefCode = unicode_js_1.CODE_POINTS.REPLACEMENT_CHARACTER;
-        }
-        else if ((0, unicode_js_1.isUndefinedCodePoint)(this.charRefCode)) {
-            this._err(error_codes_js_1.ERR.noncharacterCharacterReference);
-        }
-        else if ((0, unicode_js_1.isControlCodePoint)(this.charRefCode) || this.charRefCode === unicode_js_1.CODE_POINTS.CARRIAGE_RETURN) {
-            this._err(error_codes_js_1.ERR.controlCharacterReference);
-            const replacement = C1_CONTROLS_REFERENCE_REPLACEMENTS.get(this.charRefCode);
-            if (replacement !== undefined) {
-                this.charRefCode = replacement;
-            }
         }
-        this._flushCodePointConsumedAsCharacterReference(this.charRefCode);
-        this._reconsumeInState(this.returnState, cp);
     }
 }
-exports.Tokenizer = Tokenizer;
-//# sourceMappingURL=index.js.map
-
-/***/ }),
-
-/***/ 8245:
-/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
-
-"use strict";
-
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.Preprocessor = void 0;
-const unicode_js_1 = __nccwpck_require__(6585);
-const error_codes_js_1 = __nccwpck_require__(4215);
-//Const
-const DEFAULT_BUFFER_WATERLINE = 1 << 16;
-//Preprocessor
-//NOTE: HTML input preprocessing
-//(see: http://www.whatwg.org/specs/web-apps/current-work/multipage/parsing.html#preprocessing-the-input-stream)
-class Preprocessor {
-    constructor(handler) {
-        this.handler = handler;
-        this.html = '';
-        this.pos = -1;
-        // NOTE: Initial `lastGapPos` is -2, to ensure `col` on initialisation is 0
-        this.lastGapPos = -2;
-        this.gapStack = [];
-        this.skipNextNewLine = false;
-        this.lastChunkWritten = false;
-        this.endOfChunkHit = false;
-        this.bufferWaterline = DEFAULT_BUFFER_WATERLINE;
-        this.isEol = false;
-        this.lineStartPos = 0;
-        this.droppedBufferSize = 0;
-        this.line = 1;
-        //NOTE: avoid reporting errors twice on advance/retreat
-        this.lastErrOffset = -1;
-    }
-    /** The column on the current line. If we just saw a gap (eg. a surrogate pair), return the index before. */
-    get col() {
-        return this.pos - this.lineStartPos + Number(this.lastGapPos !== this.pos);
-    }
-    get offset() {
-        return this.droppedBufferSize + this.pos;
-    }
-    getError(code) {
-        const { line, col, offset } = this;
-        return {
-            code,
-            startLine: line,
-            endLine: line,
-            startCol: col,
-            endCol: col,
-            startOffset: offset,
-            endOffset: offset,
-        };
-    }
-    _err(code) {
-        if (this.handler.onParseError && this.lastErrOffset !== this.offset) {
-            this.lastErrOffset = this.offset;
-            this.handler.onParseError(this.getError(code));
-        }
-    }
-    _addGap() {
-        this.gapStack.push(this.lastGapPos);
-        this.lastGapPos = this.pos;
-    }
-    _processSurrogate(cp) {
-        //NOTE: try to peek a surrogate pair
-        if (this.pos !== this.html.length - 1) {
-            const nextCp = this.html.charCodeAt(this.pos + 1);
-            if ((0, unicode_js_1.isSurrogatePair)(nextCp)) {
-                //NOTE: we have a surrogate pair. Peek pair character and recalculate code point.
-                this.pos++;
-                //NOTE: add a gap that should be avoided during retreat
-                this._addGap();
-                return (0, unicode_js_1.getSurrogatePairCodePoint)(cp, nextCp);
+exports.EntityDecoder = EntityDecoder;
+/**
+ * Creates a function that decodes entities in a string.
+ *
+ * @param decodeTree The decode tree.
+ * @returns A function that decodes entities in a string.
+ */
+function getDecoder(decodeTree) {
+    let returnValue = "";
+    const decoder = new EntityDecoder(decodeTree, (data) => (returnValue += (0, decode_codepoint_js_1.fromCodePoint)(data)));
+    return function decodeWithTrie(input, decodeMode) {
+        let lastIndex = 0;
+        let offset = 0;
+        while ((offset = input.indexOf("&", offset)) >= 0) {
+            returnValue += input.slice(lastIndex, offset);
+            decoder.startEntity(decodeMode);
+            const length = decoder.write(input, 
+            // Skip the "&"
+            offset + 1);
+            if (length < 0) {
+                lastIndex = offset + decoder.end();
+                break;
             }
+            lastIndex = offset + length;
+            // If `length` is 0, skip the current `&` and continue.
+            offset = length === 0 ? lastIndex + 1 : lastIndex;
         }
-        //NOTE: we are at the end of a chunk, therefore we can't infer the surrogate pair yet.
-        else if (!this.lastChunkWritten) {
-            this.endOfChunkHit = true;
-            return unicode_js_1.CODE_POINTS.EOF;
-        }
-        //NOTE: isolated surrogate
-        this._err(error_codes_js_1.ERR.surrogateInInputStream);
-        return cp;
-    }
-    willDropParsedChunk() {
-        return this.pos > this.bufferWaterline;
-    }
-    dropParsedChunk() {
-        if (this.willDropParsedChunk()) {
-            this.html = this.html.substring(this.pos);
-            this.lineStartPos -= this.pos;
-            this.droppedBufferSize += this.pos;
-            this.pos = 0;
-            this.lastGapPos = -2;
-            this.gapStack.length = 0;
-        }
-    }
-    write(chunk, isLastChunk) {
-        if (this.html.length > 0) {
-            this.html += chunk;
-        }
-        else {
-            this.html = chunk;
-        }
-        this.endOfChunkHit = false;
-        this.lastChunkWritten = isLastChunk;
-    }
-    insertHtmlAtCurrentPos(chunk) {
-        this.html = this.html.substring(0, this.pos + 1) + chunk + this.html.substring(this.pos + 1);
-        this.endOfChunkHit = false;
-    }
-    startsWith(pattern, caseSensitive) {
-        // Check if our buffer has enough characters
-        if (this.pos + pattern.length > this.html.length) {
-            this.endOfChunkHit = !this.lastChunkWritten;
-            return false;
-        }
-        if (caseSensitive) {
-            return this.html.startsWith(pattern, this.pos);
-        }
-        for (let i = 0; i < pattern.length; i++) {
-            const cp = this.html.charCodeAt(this.pos + i) | 0x20;
-            if (cp !== pattern.charCodeAt(i)) {
-                return false;
-            }
-        }
-        return true;
-    }
-    peek(offset) {
-        const pos = this.pos + offset;
-        if (pos >= this.html.length) {
-            this.endOfChunkHit = !this.lastChunkWritten;
-            return unicode_js_1.CODE_POINTS.EOF;
-        }
-        const code = this.html.charCodeAt(pos);
-        return code === unicode_js_1.CODE_POINTS.CARRIAGE_RETURN ? unicode_js_1.CODE_POINTS.LINE_FEED : code;
-    }
-    advance() {
-        this.pos++;
-        //NOTE: LF should be in the last column of the line
-        if (this.isEol) {
-            this.isEol = false;
-            this.line++;
-            this.lineStartPos = this.pos;
-        }
-        if (this.pos >= this.html.length) {
-            this.endOfChunkHit = !this.lastChunkWritten;
-            return unicode_js_1.CODE_POINTS.EOF;
-        }
-        let cp = this.html.charCodeAt(this.pos);
-        //NOTE: all U+000D CARRIAGE RETURN (CR) characters must be converted to U+000A LINE FEED (LF) characters
-        if (cp === unicode_js_1.CODE_POINTS.CARRIAGE_RETURN) {
-            this.isEol = true;
-            this.skipNextNewLine = true;
-            return unicode_js_1.CODE_POINTS.LINE_FEED;
-        }
-        //NOTE: any U+000A LINE FEED (LF) characters that immediately follow a U+000D CARRIAGE RETURN (CR) character
-        //must be ignored.
-        if (cp === unicode_js_1.CODE_POINTS.LINE_FEED) {
-            this.isEol = true;
-            if (this.skipNextNewLine) {
-                // `line` will be bumped again in the recursive call.
-                this.line--;
-                this.skipNextNewLine = false;
-                this._addGap();
-                return this.advance();
-            }
-        }
-        this.skipNextNewLine = false;
-        if ((0, unicode_js_1.isSurrogate)(cp)) {
-            cp = this._processSurrogate(cp);
-        }
-        //OPTIMIZATION: first check if code point is in the common allowed
-        //range (ASCII alphanumeric, whitespaces, big chunk of BMP)
-        //before going into detailed performance cost validation.
-        const isCommonValidRange = this.handler.onParseError === null ||
-            (cp > 0x1f && cp < 0x7f) ||
-            cp === unicode_js_1.CODE_POINTS.LINE_FEED ||
-            cp === unicode_js_1.CODE_POINTS.CARRIAGE_RETURN ||
-            (cp > 0x9f && cp < 64976);
-        if (!isCommonValidRange) {
-            this._checkForProblematicCharacters(cp);
-        }
-        return cp;
-    }
-    _checkForProblematicCharacters(cp) {
-        if ((0, unicode_js_1.isControlCodePoint)(cp)) {
-            this._err(error_codes_js_1.ERR.controlCharacterInInputStream);
-        }
-        else if ((0, unicode_js_1.isUndefinedCodePoint)(cp)) {
-            this._err(error_codes_js_1.ERR.noncharacterInInputStream);
-        }
-    }
-    retreat(count) {
-        this.pos -= count;
-        while (this.pos < this.lastGapPos) {
-            this.lastGapPos = this.gapStack.pop();
-            this.pos--;
-        }
-        this.isEol = false;
-    }
-}
-exports.Preprocessor = Preprocessor;
-//# sourceMappingURL=preprocessor.js.map
-
-/***/ }),
-
-/***/ 153:
-/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
-
-"use strict";
-
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.defaultTreeAdapter = void 0;
-const html_js_1 = __nccwpck_require__(4625);
-function createTextNode(value) {
-    return {
-        nodeName: '#text',
-        value,
-        parentNode: null,
+        const result = returnValue + input.slice(lastIndex);
+        // Make sure we don't keep a reference to the final string.
+        returnValue = "";
+        return result;
     };
 }
-exports.defaultTreeAdapter = {
-    //Node construction
-    createDocument() {
-        return {
-            nodeName: '#document',
-            mode: html_js_1.DOCUMENT_MODE.NO_QUIRKS,
-            childNodes: [],
-        };
-    },
-    createDocumentFragment() {
-        return {
-            nodeName: '#document-fragment',
-            childNodes: [],
-        };
-    },
-    createElement(tagName, namespaceURI, attrs) {
-        return {
-            nodeName: tagName,
-            tagName,
-            attrs,
-            namespaceURI,
-            childNodes: [],
-            parentNode: null,
-        };
-    },
-    createCommentNode(data) {
-        return {
-            nodeName: '#comment',
-            data,
-            parentNode: null,
-        };
-    },
-    //Tree mutation
-    appendChild(parentNode, newNode) {
-        parentNode.childNodes.push(newNode);
-        newNode.parentNode = parentNode;
-    },
-    insertBefore(parentNode, newNode, referenceNode) {
-        const insertionIdx = parentNode.childNodes.indexOf(referenceNode);
-        parentNode.childNodes.splice(insertionIdx, 0, newNode);
-        newNode.parentNode = parentNode;
-    },
-    setTemplateContent(templateElement, contentElement) {
-        templateElement.content = contentElement;
-    },
-    getTemplateContent(templateElement) {
-        return templateElement.content;
-    },
-    setDocumentType(document, name, publicId, systemId) {
-        const doctypeNode = document.childNodes.find((node) => node.nodeName === '#documentType');
-        if (doctypeNode) {
-            doctypeNode.name = name;
-            doctypeNode.publicId = publicId;
-            doctypeNode.systemId = systemId;
+/**
+ * Determines the branch of the current node that is taken given the current
+ * character. This function is used to traverse the trie.
+ *
+ * @param decodeTree The trie.
+ * @param current The current node.
+ * @param nodeIdx The index right after the current node and its value.
+ * @param char The current character.
+ * @returns The index of the next node, or -1 if no branch is taken.
+ */
+function determineBranch(decodeTree, current, nodeIndex, char) {
+    const branchCount = (current & bin_trie_flags_js_1.BinTrieFlags.BRANCH_LENGTH) >> 7;
+    const jumpOffset = current & bin_trie_flags_js_1.BinTrieFlags.JUMP_TABLE;
+    // Case 1: Single branch encoded in jump offset
+    if (branchCount === 0) {
+        return jumpOffset !== 0 && char === jumpOffset ? nodeIndex : -1;
+    }
+    // Case 2: Multiple branches encoded in jump table
+    if (jumpOffset) {
+        const value = char - jumpOffset;
+        return value < 0 || value >= branchCount
+            ? -1
+            : decodeTree[nodeIndex + value] - 1;
+    }
+    // Case 3: Multiple branches encoded in packed dictionary (two keys per uint16)
+    const packedKeySlots = (branchCount + 1) >> 1;
+    /*
+     * Treat packed keys as a virtual sorted array of length `branchCount`.
+     * Key(i) = low byte for even i, high byte for odd i in slot i>>1.
+     */
+    let lo = 0;
+    let hi = branchCount - 1;
+    while (lo <= hi) {
+        const mid = (lo + hi) >>> 1;
+        const slot = mid >> 1;
+        const packed = decodeTree[nodeIndex + slot];
+        const midKey = (packed >> ((mid & 1) * 8)) & 0xff;
+        if (midKey < char) {
+            lo = mid + 1;
+        }
+        else if (midKey > char) {
+            hi = mid - 1;
         }
         else {
-            const node = {
-                nodeName: '#documentType',
-                name,
-                publicId,
-                systemId,
-                parentNode: null,
-            };
-            exports.defaultTreeAdapter.appendChild(document, node);
+            return decodeTree[nodeIndex + packedKeySlots + mid];
         }
-    },
-    setDocumentMode(document, mode) {
-        document.mode = mode;
-    },
-    getDocumentMode(document) {
-        return document.mode;
-    },
-    detachNode(node) {
-        if (node.parentNode) {
-            const idx = node.parentNode.childNodes.indexOf(node);
-            node.parentNode.childNodes.splice(idx, 1);
-            node.parentNode = null;
-        }
-    },
-    insertText(parentNode, text) {
-        if (parentNode.childNodes.length > 0) {
-            const prevNode = parentNode.childNodes[parentNode.childNodes.length - 1];
-            if (exports.defaultTreeAdapter.isTextNode(prevNode)) {
-                prevNode.value += text;
-                return;
-            }
-        }
-        exports.defaultTreeAdapter.appendChild(parentNode, createTextNode(text));
-    },
-    insertTextBefore(parentNode, text, referenceNode) {
-        const prevNode = parentNode.childNodes[parentNode.childNodes.indexOf(referenceNode) - 1];
-        if (prevNode && exports.defaultTreeAdapter.isTextNode(prevNode)) {
-            prevNode.value += text;
-        }
-        else {
-            exports.defaultTreeAdapter.insertBefore(parentNode, createTextNode(text), referenceNode);
-        }
-    },
-    adoptAttributes(recipient, attrs) {
-        const recipientAttrsMap = new Set(recipient.attrs.map((attr) => attr.name));
-        for (let j = 0; j < attrs.length; j++) {
-            if (!recipientAttrsMap.has(attrs[j].name)) {
-                recipient.attrs.push(attrs[j]);
-            }
-        }
-    },
-    //Tree traversing
-    getFirstChild(node) {
-        return node.childNodes[0];
-    },
-    getChildNodes(node) {
-        return node.childNodes;
-    },
-    getParentNode(node) {
-        return node.parentNode;
-    },
-    getAttrList(element) {
-        return element.attrs;
-    },
-    //Node data
-    getTagName(element) {
-        return element.tagName;
-    },
-    getNamespaceURI(element) {
-        return element.namespaceURI;
-    },
-    getTextNodeContent(textNode) {
-        return textNode.value;
-    },
-    getCommentNodeContent(commentNode) {
-        return commentNode.data;
-    },
-    getDocumentTypeNodeName(doctypeNode) {
-        return doctypeNode.name;
-    },
-    getDocumentTypeNodePublicId(doctypeNode) {
-        return doctypeNode.publicId;
-    },
-    getDocumentTypeNodeSystemId(doctypeNode) {
-        return doctypeNode.systemId;
-    },
-    //Node types
-    isTextNode(node) {
-        return node.nodeName === '#text';
-    },
-    isCommentNode(node) {
-        return node.nodeName === '#comment';
-    },
-    isDocumentTypeNode(node) {
-        return node.nodeName === '#documentType';
-    },
-    isElementNode(node) {
-        return Object.prototype.hasOwnProperty.call(node, 'tagName');
-    },
-    // Source code location
-    setNodeSourceCodeLocation(node, location) {
-        node.sourceCodeLocation = location;
-    },
-    getNodeSourceCodeLocation(node) {
-        return node.sourceCodeLocation;
-    },
-    updateNodeSourceCodeLocation(node, endLocation) {
-        node.sourceCodeLocation = Object.assign(Object.assign({}, node.sourceCodeLocation), endLocation);
-    },
-};
-//# sourceMappingURL=default.js.map
+    }
+    return -1;
+}
+const htmlDecoder = /* #__PURE__ */ getDecoder(decode_data_html_js_1.htmlDecodeTree);
+const xmlDecoder = /* #__PURE__ */ getDecoder(decode_data_xml_js_1.xmlDecodeTree);
+/**
+ * Decodes an HTML string.
+ *
+ * @param htmlString The string to decode.
+ * @param mode The decoding mode.
+ * @returns The decoded string.
+ */
+function decodeHTML(htmlString, mode = DecodingMode.Legacy) {
+    return htmlDecoder(htmlString, mode);
+}
+/**
+ * Decodes an HTML string in an attribute.
+ *
+ * @param htmlAttribute The string to decode.
+ * @returns The decoded string.
+ */
+function decodeHTMLAttribute(htmlAttribute) {
+    return htmlDecoder(htmlAttribute, DecodingMode.Attribute);
+}
+/**
+ * Decodes an HTML string, requiring all entities to be terminated by a semicolon.
+ *
+ * @param htmlString The string to decode.
+ * @returns The decoded string.
+ */
+function decodeHTMLStrict(htmlString) {
+    return htmlDecoder(htmlString, DecodingMode.Strict);
+}
+/**
+ * Decodes an XML string, requiring all entities to be terminated by a semicolon.
+ *
+ * @param xmlString The string to decode.
+ * @returns The decoded string.
+ */
+function decodeXML(xmlString) {
+    return xmlDecoder(xmlString, DecodingMode.Strict);
+}
+var decode_codepoint_js_2 = __nccwpck_require__(1398);
+Object.defineProperty(exports, "decodeCodePoint", ({ enumerable: true, get: function () { return decode_codepoint_js_2.decodeCodePoint; } }));
+Object.defineProperty(exports, "fromCodePoint", ({ enumerable: true, get: function () { return decode_codepoint_js_2.fromCodePoint; } }));
+Object.defineProperty(exports, "replaceCodePoint", ({ enumerable: true, get: function () { return decode_codepoint_js_2.replaceCodePoint; } }));
+// Re-export for use by eg. htmlparser2
+var decode_data_html_js_2 = __nccwpck_require__(8942);
+Object.defineProperty(exports, "htmlDecodeTree", ({ enumerable: true, get: function () { return decode_data_html_js_2.htmlDecodeTree; } }));
+var decode_data_xml_js_2 = __nccwpck_require__(6217);
+Object.defineProperty(exports, "xmlDecodeTree", ({ enumerable: true, get: function () { return decode_data_xml_js_2.xmlDecodeTree; } }));
+//# sourceMappingURL=decode.js.map
+
+/***/ }),
+
+/***/ 8942:
+/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
+
+"use strict";
+
+// Generated using scripts/write-decode-map.ts
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.htmlDecodeTree = void 0;
+const decode_shared_js_1 = __nccwpck_require__(7307);
+exports.htmlDecodeTree = (0, decode_shared_js_1.decodeBase64)("QR08ALkAAgH6AYsDNQR2BO0EPgXZBQEGLAbdBxMISQrvCmQLfQurDKQNLw4fD4YPpA+6D/IPAAAAAAAAAAAAAAAAKhBMEY8TmxUWF2EYLBkxGuAa3RsJHDscWR8YIC8jSCSIJcMl6ie3Ku8rEC0CLjoupS7kLgAIRU1hYmNmZ2xtbm9wcnN0dVQAWgBeAGUAaQBzAHcAfgCBAIQAhwCSAJoAoACsALMAbABpAGcAO4DGAMZAUAA7gCYAJkBjAHUAdABlADuAwQDBQHIiZXZlAAJhAAFpeW0AcgByAGMAO4DCAMJAEGRyAADgNdgE3XIAYQB2AGUAO4DAAMBA8CFoYZFj4SFjcgBhZAAAoFMqAAFncIsAjgBvAG4ABGFmAADgNdg43fAlbHlGdW5jdGlvbgCgYSBpAG4AZwA7gMUAxUAAAWNzpACoAHIAAOA12Jzc6SFnbgCgVCJpAGwAZABlADuAwwDDQG0AbAA7gMQAxEAABGFjZWZvcnN1xQDYANoA7QDxAPYA+QD8AAABY3LJAM8AayNzbGFzaAAAoBYidgHTANUAAKDnKmUAZAAAoAYjeQARZIABY3J0AOAA5QDrAGEidXNlAACgNSLuI291bGxpcwCgLCFhAJJjcgAA4DXYBd1wAGYAAOA12Dnd5SF2ZdhiYwDyAOoAbSJwZXEAAKBOIgAHSE9hY2RlZmhpbG9yc3UXARoBHwE6AVIBVQFiAWQBZgGCAakB6QHtAfIBYwB5ACdkUABZADuAqQCpQIABY3B5ACUBKAE1AfUhdGUGYWmg0iJ0KGFsRGlmZmVyZW50aWFsRAAAoEUhbCJleXMAAKAtIQACYWVpb0EBRAFKAU0B8iFvbgxhZABpAGwAO4DHAMdAcgBjAAhhbiJpbnQAAKAwIm8AdAAKYQABZG5ZAV0BaSJsbGEAuGB0I2VyRG90ALdg8gA5AWkAp2NyImNsZQAAAkRNUFRwAXQBeQF9AW8AdAAAoJkiaSJudXMAAKCWIuwhdXMAoJUiaSJtZXMAAKCXIm8AAAFjc4cBlAFrKndpc2VDb250b3VySW50ZWdyYWwAAKAyImUjQ3VybHkAAAFEUZwBpAFvJXVibGVRdW90ZQAAoB0gdSJvdGUAAKAZIAACbG5wdbABtgHNAdgBbwBuAGWgNyIAoHQqgAFnaXQAvAHBAcUB8iJ1ZW50AKBhIm4AdAAAoC8i7yV1ckludGVncmFsAKAuIgABZnLRAdMBAKACIe8iZHVjdACgECJuLnRlckNsb2Nrd2lzZUNvbnRvdXJJbnRlZ3JhbAAAoDMi7yFzcwCgLypjAHIAAOA12J7ccABDoNMiYQBwAACgTSKABURKU1phY2VmaW9zAAsCEgIVAhgCGwIsAjQCOQI9AnMCfwNvoEUh9CJyYWhkAKARKWMAeQACZGMAeQAFZGMAeQAPZIABZ3JzACECJQIoAuchZXIAoCEgcgAAoKEhaAB2AACg5CoAAWF5MAIzAvIhb24OYRRkbAB0oAciYQCUY3IAAOA12AfdAAFhZkECawIAAWNtRQJnAvIjaXRpY2FsAAJBREdUUAJUAl8CYwJjInV0ZQC0YG8AdAFZAloC2WJiJGxlQWN1dGUA3WJyImF2ZQBgYGkibGRlANxi7yFuZACgxCJmJWVyZW50aWFsRAAAoEYhcAR9AgAAAAAAAIECjgIAABoDZgAA4DXYO91EoagAhQKJAm8AdAAAoNwgcSJ1YWwAAKBQIuIhbGUAA0NETFJVVpkCqAK1Au8C/wIRA28AbgB0AG8AdQByAEkAbgB0AGUAZwByAGEA7ADEAW8AdAKvAgAAAACwAqhgbiNBcnJvdwAAoNMhAAFlb7kC0AJmAHQAgAFBUlQAwQLGAs0CciJyb3cAAKDQIekkZ2h0QXJyb3cAoNQhZQDlACsCbgBnAAABTFLWAugC5SFmdAABQVLcAuECciJyb3cAAKD4J+kkZ2h0QXJyb3cAoPon6SRnaHRBcnJvdwCg+SdpImdodAAAAUFU9gL7AnIicm93AACg0iFlAGUAAKCoInAAQQIGAwAAAAALA3Iicm93AACg0SFvJHduQXJyb3cAAKDVIWUlcnRpY2FsQmFyAACgJSJuAAADQUJMUlRhJAM2AzoDWgNxA3oDciJyb3cAAKGTIUJVLAMwA2EAcgAAoBMpcCNBcnJvdwAAoPUhciJldmUAEWPlIWZ00gJDAwAASwMAAFIDaSVnaHRWZWN0b3IAAKBQKWUkZVZlY3RvcgAAoF4p5SJjdG9yQqC9IWEAcgAAoFYpaSJnaHQA1AFiAwAAaQNlJGVWZWN0b3IAAKBfKeUiY3RvckKgwSFhAHIAAKBXKWUAZQBBoKQiciJyb3cAAKCnIXIAcgBvAPcAtAIAAWN0gwOHA3IAAOA12J/c8iFvaxBhAAhOVGFjZGZnbG1vcHFzdHV4owOlA6kDsAO/A8IDxgPNA9ID8gP9AwEEFAQeBCAEJQRHAEphSAA7gNAA0EBjAHUAdABlADuAyQDJQIABYWl5ALYDuQO+A/Ihb24aYXIAYwA7gMoAykAtZG8AdAAWYXIAAOA12AjdcgBhAHYAZQA7gMgAyEDlIm1lbnQAoAgiAAFhcNYD2QNjAHIAEmF0AHkAUwLhAwAAAADpA20lYWxsU3F1YXJlAACg+yVlJ3J5U21hbGxTcXVhcmUAAKCrJQABZ3D2A/kDbwBuABhhZgAA4DXYPN3zImlsb26VY3UAAAFhaQYEDgRsAFSgdSppImxkZQAAoEIi7CNpYnJpdW0AoMwhAAFjaRgEGwRyAACgMCFtAACgcyphAJdjbQBsADuAywDLQAABaXApBC0E8yF0cwCgAyLvJG5lbnRpYWxFAKBHIYACY2Zpb3MAPQQ/BEMEXQRyBHkAJGRyAADgNdgJ3WwibGVkAFMCTAQAAAAAVARtJWFsbFNxdWFyZQAAoPwlZSdyeVNtYWxsU3F1YXJlAACgqiVwA2UEAABpBAAAAABtBGYAAOA12D3dwSFsbACgACLyI2llcnRyZgCgMSFjAPIAcQQABkpUYWJjZGZnb3JzdIgEiwSOBJMElwSkBKcEqwStBLIE5QTqBGMAeQADZDuAPgA+QO0hbWFkoJMD3GNyImV2ZQAeYYABZWl5AJ0EoASjBOQhaWwiYXIAYwAcYRNkbwB0ACBhcgAA4DXYCt0AoNkicABmAADgNdg+3eUiYXRlcgADRUZHTFNUvwTIBM8E1QTZBOAEcSJ1YWwATKBlIuUhc3MAoNsidSRsbEVxdWFsAACgZyJyI2VhdGVyAACgoirlIXNzAKB3IuwkYW50RXF1YWwAoH4qaSJsZGUAAKBzImMAcgAA4DXYotwAoGsiAARBYWNmaW9zdfkE/QQFBQgFCwUTBSIFKwVSIkRjeQAqZAABY3QBBQQFZQBrAMdiXmDpIXJjJGFyAACgDCFsJWJlcnRTcGFjZQAAoAsh8AEYBQAAGwVmAACgDSHpJXpvbnRhbExpbmUAoAAlAAFjdCYFKAXyABIF8iFvayZhbQBwAEQBMQU5BW8AdwBuAEgAdQBtAPAAAAFxInVhbAAAoE8iAAdFSk9hY2RmZ21ub3N0dVMFVgVZBVwFYwVtBXAFcwV6BZAFtgXFBckFzQVjAHkAFWTsIWlnMmFjAHkAAWRjAHUAdABlADuAzQDNQAABaXlnBWwFcgBjADuAzgDOQBhkbwB0ADBhcgAAoBEhcgBhAHYAZQA7gMwAzEAAoREhYXB/BYsFAAFjZ4MFhQVyACphaSNuYXJ5SQAAoEghbABpAGUA8wD6AvQBlQUAAKUFZaAsIgABZ3KaBZ4F8iFhbACgKyLzI2VjdGlvbgCgwiJpI3NpYmxlAAABQ1SsBbEFbyJtbWEAAKBjIGkibWVzAACgYiCAAWdwdAC8Bb8FwwVvAG4ALmFmAADgNdhA3WEAmWNjAHIAAKAQIWkibGRlAChh6wHSBQAA1QVjAHkABmRsADuAzwDPQIACY2Zvc3UA4QXpBe0F8gX9BQABaXnlBegFcgBjADRhGWRyAADgNdgN3XAAZgAA4DXYQd3jAfcFAAD7BXIAAOA12KXc8iFjeQhk6yFjeQRkgANISmFjZm9zAAwGDwYSBhUGHQYhBiYGYwB5ACVkYwB5AAxk8CFwYZpjAAFleRkGHAbkIWlsNmEaZHIAAOA12A7dcABmAADgNdhC3WMAcgAA4DXYptyABUpUYWNlZmxtb3N0AD0GQAZDBl4GawZkB2gHcAd0B80H2gdjAHkACWQ7gDwAPECAAmNtbnByAEwGTwZSBlUGWwb1IXRlOWHiIWRhm2NnAACg6ifsI2FjZXRyZgCgEiFyAACgniGAAWFleQBkBmcGagbyIW9uPWHkIWlsO2EbZAABZnNvBjQHdAAABUFDREZSVFVWYXKABp4GpAbGBssG3AYDByEHwQIqBwABbnKEBowGZyVsZUJyYWNrZXQAAKDoJ/Ihb3cAoZAhQlKTBpcGYQByAACg5CHpJGdodEFycm93AKDGIWUjaWxpbmcAAKAII28A9QGqBgAAsgZiJWxlQnJhY2tldAAAoOYnbgDUAbcGAAC+BmUkZVZlY3RvcgAAoGEp5SJjdG9yQqDDIWEAcgAAoFkpbCJvb3IAAKAKI2kiZ2h0AAABQVbSBtcGciJyb3cAAKCUIeUiY3RvcgCgTikAAWVy4AbwBmUAAKGjIkFW5gbrBnIicm93AACgpCHlImN0b3IAoFopaSNhbmdsZQBCorIi+wYAAAAA/wZhAHIAAKDPKXEidWFsAACgtCJwAIABRFRWAAoHEQcYB+8kd25WZWN0b3IAoFEpZSRlVmVjdG9yAACgYCnlImN0b3JCoL8hYQByAACgWCnlImN0b3JCoLwhYQByAACgUilpAGcAaAB0AGEAcgByAG8A9wDMAnMAAANFRkdMU1Q/B0cHTgdUB1gHXwfxJXVhbEdyZWF0ZXIAoNoidSRsbEVxdWFsAACgZiJyI2VhdGVyAACgdiLlIXNzAKChKuwkYW50RXF1YWwAoH0qaSJsZGUAAKByInIAAOA12A/dZaDYIuYjdGFycm93AKDaIWkiZG90AD9hgAFucHcAege1B7kHZwAAAkxSbHKCB5QHmwerB+UhZnQAAUFSiAeNB3Iicm93AACg9SfpJGdodEFycm93AKD3J+kkZ2h0QXJyb3cAoPYn5SFmdAABYXLcAqEHaQBnAGgAdABhAHIAcgBvAPcA5wJpAGcAaAB0AGEAcgByAG8A9wDuAmYAAOA12EPdZQByAAABTFK/B8YHZSRmdEFycm93AACgmSHpJGdodEFycm93AKCYIYABY2h0ANMH1QfXB/IAWgYAoLAh8iFva0FhAKBqIgAEYWNlZmlvc3XpB+wH7gf/BwMICQgOCBEIcAAAoAUpeQAcZAABZGzyB/kHaSR1bVNwYWNlAACgXyBsI2ludHJmAACgMyFyAADgNdgQ3e4jdXNQbHVzAKATInAAZgAA4DXYRN1jAPIA/gecY4AESmFjZWZvc3R1ACEIJAgoCDUIgQiFCDsKQApHCmMAeQAKZGMidXRlAENhgAFhZXkALggxCDQI8iFvbkdh5CFpbEVhHWSAAWdzdwA7CGEIfQjhInRpdmWAAU1UVgBECEwIWQhlJWRpdW1TcGFjZQAAoAsgaABpAAABY25SCFMIawBTAHAAYQBjAOUASwhlAHIAeQBUAGgAaQDuAFQI9CFlZAABR0xnCHUIcgBlAGEAdABlAHIARwByAGUAYQB0AGUA8gDrBGUAcwBzAEwAZQBzAPMA2wdMImluZQAKYHIAAOA12BHdAAJCbnB0jAiRCJkInAhyImVhawAAoGAgwiZyZWFraW5nU3BhY2WgYGYAAKAVIUOq7CqzCMIIzQgAAOcIGwkAAAAAAAAtCQAAbwkAAIcJAACdCcAJGQoAADQKAAFvdbYIvAjuI2dydWVudACgYiJwIkNhcAAAoG0ibyh1YmxlVmVydGljYWxCYXIAAKAmIoABbHF4ANII1wjhCOUibWVudACgCSL1IWFsVKBgImkibGRlAADgQiI4A2kic3RzAACgBCJyI2VhdGVyAACjbyJFRkdMU1T1CPoIAgkJCQ0JFQlxInVhbAAAoHEidSRsbEVxdWFsAADgZyI4A3IjZWF0ZXIAAOBrIjgD5SFzcwCgeSLsJGFudEVxdWFsAOB+KjgDaSJsZGUAAKB1IvUhbXBEASAJJwnvI3duSHVtcADgTiI4A3EidWFsAADgTyI4A2UAAAFmczEJRgn0JFRyaWFuZ2xlQqLqIj0JAAAAAEIJYQByAADgzyk4A3EidWFsAACg7CJzAICibiJFR0xTVABRCVYJXAlhCWkJcSJ1YWwAAKBwInIjZWF0ZXIAAKB4IuUhc3MA4GoiOAPsJGFudEVxdWFsAOB9KjgDaSJsZGUAAKB0IuUic3RlZAABR0x1CX8J8iZlYXRlckdyZWF0ZXIA4KIqOAPlI3NzTGVzcwDgoSo4A/IjZWNlZGVzAKGAIkVTjwmVCXEidWFsAADgryo4A+wkYW50RXF1YWwAoOAiAAFlaaAJqQl2JmVyc2VFbGVtZW50AACgDCLnJWh0VHJpYW5nbGVCousitgkAAAAAuwlhAHIAAODQKTgDcSJ1YWwAAKDtIgABcXXDCeAJdSNhcmVTdQAAAWJwywnVCfMhZXRF4I8iOANxInVhbAAAoOIi5SJyc2V0ReCQIjgDcSJ1YWwAAKDjIoABYmNwAOYJ8AkNCvMhZXRF4IIi0iBxInVhbAAAoIgi4yJlZWRzgKGBIkVTVAD6CQAKBwpxInVhbAAA4LAqOAPsJGFudEVxdWFsAKDhImkibGRlAADgfyI4A+UicnNldEXggyLSIHEidWFsAACgiSJpImxkZQCAoUEiRUZUACIKJwouCnEidWFsAACgRCJ1JGxsRXF1YWwAAKBHImkibGRlAACgSSJlJXJ0aWNhbEJhcgAAoCQiYwByAADgNdip3GkAbABkAGUAO4DRANFAnWMAB0VhY2RmZ21vcHJzdHV2XgphCmgKcgp2CnoKgQqRCpYKqwqtCrsKyArNCuwhaWdSYWMAdQB0AGUAO4DTANNAAAFpeWwKcQpyAGMAO4DUANRAHmRiImxhYwBQYXIAAOA12BLdcgBhAHYAZQA7gNIA0kCAAWFlaQCHCooKjQpjAHIATGFnAGEAqWNjInJvbgCfY3AAZgAA4DXYRt3lI25DdXJseQABRFGeCqYKbyV1YmxlUXVvdGUAAKAcIHUib3RlAACgGCAAoFQqAAFjbLEKtQpyAADgNdiq3GEAcwBoADuA2ADYQGkAbAHACsUKZABlADuA1QDVQGUAcwAAoDcqbQBsADuA1gDWQGUAcgAAAUJQ0wrmCgABYXLXCtoKcgAAoD4gYQBjAAABZWvgCuIKAKDeI2UAdAAAoLQjYSVyZW50aGVzaXMAAKDcI4AEYWNmaGlsb3JzAP0KAwsFCwkLCwsMCxELIwtaC3IjdGlhbEQAAKACInkAH2RyAADgNdgT3WkApmOgY/Ujc01pbnVzsWAAAWlwFQsgC24AYwBhAHIAZQBwAGwAYQBuAOUACgVmAACgGSGAobsqZWlvACoLRQtJC+MiZWRlc4CheiJFU1QANAs5C0ALcSJ1YWwAAKCvKuwkYW50RXF1YWwAoHwiaSJsZGUAAKB+Im0AZQAAoDMgAAFkcE0LUQv1IWN0AKAPIm8jcnRpb24AYaA3ImwAAKAdIgABY2leC2ILcgAA4DXYq9yoYwACVWZvc2oLbwtzC3cLTwBUADuAIgAiQHIAAOA12BTdcABmAACgGiFjAHIAAOA12KzcAAZCRWFjZWZoaW9yc3WPC5MLlwupC7YL2AvbC90LhQyTDJoMowzhIXJyAKAQKUcAO4CuAK5AgAFjbnIAnQugC6ML9SF0ZVRhZwAAoOsncgB0oKAhbAAAoBYpgAFhZXkArwuyC7UL8iFvblhh5CFpbFZhIGR2oBwhZSJyc2UAAAFFVb8LzwsAAWxxwwvIC+UibWVudACgCyL1JGlsaWJyaXVtAKDLIXAmRXF1aWxpYnJpdW0AAKBvKXIAAKAcIW8AoWPnIWh0AARBQ0RGVFVWYewLCgwQDDIMNwxeDHwM9gIAAW5y8Av4C2clbGVCcmFja2V0AACg6SfyIW93AKGSIUJM/wsDDGEAcgAAoOUhZSRmdEFycm93AACgxCFlI2lsaW5nAACgCSNvAPUBFgwAAB4MYiVsZUJyYWNrZXQAAKDnJ24A1AEjDAAAKgxlJGVWZWN0b3IAAKBdKeUiY3RvckKgwiFhAHIAAKBVKWwib29yAACgCyMAAWVyOwxLDGUAAKGiIkFWQQxGDHIicm93AACgpiHlImN0b3IAoFspaSNhbmdsZQBCorMiVgwAAAAAWgxhAHIAAKDQKXEidWFsAACgtSJwAIABRFRWAGUMbAxzDO8kd25WZWN0b3IAoE8pZSRlVmVjdG9yAACgXCnlImN0b3JCoL4hYQByAACgVCnlImN0b3JCoMAhYQByAACgUykAAXB1iQyMDGYAAKAdIe4kZEltcGxpZXMAoHAp6SRnaHRhcnJvdwCg2yEAAWNongyhDHIAAKAbIQCgsSHsJGVEZWxheWVkAKD0KYAGSE9hY2ZoaW1vcXN0dQC/DMgMzAzQDOIM5gwKDQ0NFA0ZDU8NVA1YDQABQ2PDDMYMyCFjeSlkeQAoZEYiVGN5ACxkYyJ1dGUAWmEAorwqYWVpedgM2wzeDOEM8iFvbmBh5CFpbF5hcgBjAFxhIWRyAADgNdgW3e8hcnQAAkRMUlXvDPYM/QwEDW8kd25BcnJvdwAAoJMhZSRmdEFycm93AACgkCHpJGdodEFycm93AKCSIXAjQXJyb3cAAKCRIechbWGjY+EkbGxDaXJjbGUAoBgicABmAADgNdhK3XICHw0AAAAAIg10AACgGiLhIXJlgKGhJUlTVQAqDTINSg3uJXRlcnNlY3Rpb24AoJMidQAAAWJwNw1ADfMhZXRFoI8icSJ1YWwAAKCRIuUicnNldEWgkCJxInVhbAAAoJIibiJpb24AAKCUImMAcgAA4DXYrtxhAHIAAKDGIgACYmNtcF8Nag2ODZANc6DQImUAdABFoNAicSJ1YWwAAKCGIgABY2huDYkNZSJlZHMAgKF7IkVTVAB4DX0NhA1xInVhbAAAoLAq7CRhbnRFcXVhbACgfSJpImxkZQAAoH8iVABoAGEA9ADHCwCgESIAodEiZXOVDZ8NciJzZXQARaCDInEidWFsAACghyJlAHQAAKDRIoAFSFJTYWNmaGlvcnMAtQ27Db8NyA3ODdsN3w3+DRgOHQ4jDk8AUgBOADuA3gDeQMEhREUAoCIhAAFIY8MNxg1jAHkAC2R5ACZkAAFidcwNzQ0JYKRjgAFhZXkA1A3XDdoN8iFvbmRh5CFpbGJhImRyAADgNdgX3QABZWnjDe4N8gHoDQAA7Q3lImZvcmUAoDQiYQCYYwABY27yDfkNayNTcGFjZQAA4F8gCiDTInBhY2UAoAkg7CFkZYChPCJFRlQABw4MDhMOcSJ1YWwAAKBDInUkbGxFcXVhbAAAoEUiaSJsZGUAAKBIInAAZgAA4DXYS93pI3BsZURvdACg2yAAAWN0Jw4rDnIAAOA12K/c8iFva2Zh4QpFDlYOYA5qDgAAbg5yDgAAAAAAAAAAAAB5DnwOqA6zDgAADg8RDxYPGg8AAWNySA5ODnUAdABlADuA2gDaQHIAb6CfIeMhaXIAoEkpcgDjAVsOAABdDnkADmR2AGUAbGEAAWl5Yw5oDnIAYwA7gNsA20AjZGIibGFjAHBhcgAA4DXYGN1yAGEAdgBlADuA2QDZQOEhY3JqYQABZGl/Dp8OZQByAAABQlCFDpcOAAFhcokOiw5yAF9gYQBjAAABZWuRDpMOAKDfI2UAdAAAoLUjYSVyZW50aGVzaXMAAKDdI28AbgBQoMMi7CF1cwCgjiIAAWdwqw6uDm8AbgByYWYAAOA12EzdAARBREVUYWRwc78O0g7ZDuEOBQPqDvMOBw9yInJvdwDCoZEhyA4AAMwOYQByAACgEilvJHduQXJyb3cAAKDFIW8kd25BcnJvdwAAoJUhcSV1aWxpYnJpdW0AAKBuKWUAZQBBoKUiciJyb3cAAKClIW8AdwBuAGEAcgByAG8A9wAQA2UAcgAAAUxS+Q4AD2UkZnRBcnJvdwAAoJYh6SRnaHRBcnJvdwCglyFpAGyg0gNvAG4ApWPpIW5nbmFjAHIAAOA12LDcaSJsZGUAaGFtAGwAO4DcANxAgAREYmNkZWZvc3YALQ8xDzUPNw89D3IPdg97D4AP4SFzaACgqyJhAHIAAKDrKnkAEmThIXNobKCpIgCg5ioAAWVyQQ9DDwCgwSKAAWJ0eQBJD00Paw9hAHIAAKAWIGmgFiDjIWFsAAJCTFNUWA9cD18PZg9hAHIAAKAjIukhbmV8YGUkcGFyYXRvcgAAoFgnaSJsZGUAAKBAItQkaGluU3BhY2UAoAogcgAA4DXYGd1wAGYAAOA12E3dYwByAADgNdix3GQiYXNoAACgqiKAAmNlZm9zAI4PkQ+VD5kPng/pIXJjdGHkIWdlAKDAInIAAOA12BrdcABmAADgNdhO3WMAcgAA4DXYstwAAmZpb3OqD64Prw+0D3IAAOA12BvdnmNwAGYAAOA12E/dYwByAADgNdiz3IAEQUlVYWNmb3N1AMgPyw/OD9EP2A/gD+QP6Q/uD2MAeQAvZGMAeQAHZGMAeQAuZGMAdQB0AGUAO4DdAN1AAAFpedwP3w9yAGMAdmErZHIAAOA12BzdcABmAADgNdhQ3WMAcgAA4DXYtNxtAGwAeGEABEhhY2RlZm9z/g8BEAUQDRAQEB0QIBAkEGMAeQAWZGMidXRlAHlhAAFheQkQDBDyIW9ufWEXZG8AdAB7YfIBFRAAABwQbwBXAGkAZAB0AOgAVAhhAJZjcgAAoCghcABmAACgJCFjAHIAAOA12LXc4QtCEEkQTRAAAGcQbRByEAAAAAAAAAAAeRCKEJcQ8hD9EAAAGxEhETIROREAAD4RYwB1AHQAZQA7gOEA4UByImV2ZQADYYCiPiJFZGl1eQBWEFkQWxBgEGUQAOA+IjMDAKA/InIAYwA7gOIA4kB0AGUAO4C0ALRAMGRsAGkAZwA7gOYA5kByoGEgAOA12B7dcgBhAHYAZQA7gOAA4EAAAWVwfBCGEAABZnCAEIQQ8yF5bQCgNSHoAIMQaABhALFjAAFhcI0QWwAAAWNskRCTEHIAAWFnAACgPypkApwQAAAAALEQAKInImFkc3ajEKcQqRCuEG4AZAAAoFUqAKBcKmwib3BlAACgWCoAoFoqAKMgImVsbXJzersQvRDAEN0Q5RDtEACgpCllAACgICJzAGQAYaAhImEEzhDQENIQ1BDWENgQ2hDcEACgqCkAoKkpAKCqKQCgqykAoKwpAKCtKQCgrikAoK8pdAB2oB8iYgBkoL4iAKCdKQABcHTpEOwQaAAAoCIixWDhIXJyAKB8IwABZ3D1EPgQbwBuAAVhZgAA4DXYUt0Ao0giRWFlaW9wBxEJEQ0RDxESERQRAKBwKuMhaXIAoG8qAKBKImQAAKBLInMAJ2DyIW94ZaBIIvEADhFpAG4AZwA7gOUA5UCAAWN0eQAmESoRKxFyAADgNdi23CpgbQBwAGWgSCLxAPgBaQBsAGQAZQA7gOMA40BtAGwAO4DkAORAAAFjaUERRxFvAG4AaQBuAPQA6AFuAHQAAKARKgAITmFiY2RlZmlrbG5vcHJzdWQRaBGXEZ8RpxGrEdIR1hErEjASexKKEn0RThNbE3oTbwB0AACg7SoAAWNybBGJEWsAAAJjZXBzdBF4EX0RghHvIW5nAKBMInAjc2lsb24A9mNyImltZQAAoDUgaQBtAGWgPSJxAACgzSJ2AY0RkRFlAGUAAKC9ImUAZABnoAUjZQAAoAUjcgBrAHSgtSPiIXJrAKC2IwABb3mjEaYRbgDnAHcRMWTxIXVvAKAeIIACY21wcnQAtBG5Eb4RwRHFEeEhdXPloDUi5ABwInR5dgAAoLApcwDpAH0RbgBvAPUA6gCAAWFodwDLEcwRzhGyYwCgNiHlIWVuAKBsInIAAOA12B/dZwCAA2Nvc3R1dncA4xHyEQUSEhIhEiYSKRKAAWFpdQDpEesR7xHwAKMFcgBjAACg7yVwAACgwyKAAWRwdAD4EfwRABJvAHQAAKAAKuwhdXMAoAEqaSJtZXMAAKACKnECCxIAAAAADxLjIXVwAKAGKmEAcgAAoAUm8iNpYW5nbGUAAWR1GhIeEu8hd24AoL0lcAAAoLMlcCJsdXMAAKAEKmUA5QBCD+UAkg9hInJvdwAAoA0pgAFha28ANhJoEncSAAFjbjoSZRJrAIABbHN0AEESRxJNEm8jemVuZ2UAAKDrKXEAdQBhAHIA5QBcBPIjaWFuZ2xlgKG0JWRscgBYElwSYBLvIXduAKC+JeUhZnQAoMIlaSJnaHQAAKC4JWsAAKAjJLEBbRIAAHUSsgFxEgAAcxIAoJIlAKCRJTQAAKCTJWMAawAAoIglAAFlb38ShxJx4D0A5SD1IWl2AOBhIuUgdAAAoBAjAAJwdHd4kRKVEpsSnxJmAADgNdhT3XSgpSJvAG0AAKClIvQhaWUAoMgiAAZESFVWYmRobXB0dXayEsES0RLgEvcS+xIKExoTHxMjEygTNxMAAkxSbHK5ErsSvRK/EgCgVyUAoFQlAKBWJQCgUyUAolAlRFVkdckSyxLNEs8SAKBmJQCgaSUAoGQlAKBnJQACTFJsctgS2hLcEt4SAKBdJQCgWiUAoFwlAKBZJQCjUSVITFJobHLrEu0S7xLxEvMS9RIAoGwlAKBjJQCgYCUAoGslAKBiJQCgXyVvAHgAAKDJKQACTFJscgITBBMGEwgTAKBVJQCgUiUAoBAlAKAMJQCiACVEVWR1EhMUExYTGBMAoGUlAKBoJQCgLCUAoDQlaSJudXMAAKCfIuwhdXMAoJ4iaSJtZXMAAKCgIgACTFJsci8TMRMzEzUTAKBbJQCgWCUAoBglAKAUJQCjAiVITFJobHJCE0QTRhNIE0oTTBMAoGolAKBhJQCgXiUAoDwlAKAkJQCgHCUAAWV2UhNVE3YA5QD5AGIAYQByADuApgCmQAACY2Vpb2ITZhNqE24TcgAA4DXYt9xtAGkAAKBPIG0A5aA9IogRbAAAoVwAYmh0E3YTAKDFKfMhdWIAoMgnbAF+E4QTbABloCIgdAAAoCIgcAAAoU4iRWWJE4sTAKCuKvGgTyI8BeEMqRMAAN8TABQDFB8UAAAjFDQUAAAAAIUUAAAAAI0UAAAAANcU4xT3FPsUAACIFQAAlhWAAWNwcgCuE7ET1RP1IXRlB2GAoikiYWJjZHMAuxO/E8QTzhPSE24AZAAAoEQqciJjdXAAAKBJKgABYXXIE8sTcAAAoEsqcAAAoEcqbwB0AACgQCoA4CkiAP4AAWVv2RPcE3QAAKBBIO4ABAUAAmFlaXXlE+8T9RP4E/AB6hMAAO0TcwAAoE0qbwBuAA1hZABpAGwAO4DnAOdAcgBjAAlhcABzAHOgTCptAACgUCpvAHQAC2GAAWRtbgAIFA0UEhRpAGwAO4C4ALhAcCJ0eXYAAKCyKXQAAIGiADtlGBQZFKJAcgBkAG8A9ABiAXIAAOA12CDdgAFjZWkAKBQqFDIUeQBHZGMAawBtoBMn4SFyawCgEyfHY3IAAKPLJUVjZWZtcz8UQRRHFHcUfBSAFACgwykAocYCZWxGFEkUcQAAoFciZQBhAlAUAAAAAGAUciJyb3cAAAFsclYUWhTlIWZ0AKC6IWkiZ2h0AACguyGAAlJTYWNkAGgUaRRrFG8UcxSuYACgyCRzAHQAAKCbIukhcmMAoJoi4SFzaACgnSJuImludAAAoBAqaQBkAACg7yrjIWlyAKDCKfUhYnN1oGMmaQB0AACgYybsApMUmhS2FAAAwxRvAG4AZaA6APGgVCKrAG0CnxQAAAAAoxRhAHSgLABAYAChASJmbKcUqRTuABMNZQAAAW14rhSyFOUhbnQAoAEiZQDzANIB5wG6FAAAwBRkoEUibwB0AACgbSpuAPQAzAGAAWZyeQDIFMsUzhQA4DXYVN1vAOQA1wEAgakAO3MeAdMUcgAAoBchAAFhb9oU3hRyAHIAAKC1IXMAcwAAoBcnAAFjdeYU6hRyAADgNdi43AABYnDuFPIUZaDPKgCg0SploNAqAKDSKuQhb3QAoO8igANkZWxwcnZ3AAYVEBUbFSEVRBVlFYQV4SFycgABbHIMFQ4VAKA4KQCgNSlwAhYVAAAAABkVcgAAoN4iYwAAoN8i4SFycnCgtiEAoD0pgKIqImJjZG9zACsVMBU6FT4VQRVyImNhcAAAoEgqAAFhdTQVNxVwAACgRipwAACgSipvAHQAAKCNInIAAKBFKgDgKiIA/gACYWxydksVURVuFXMVcgByAG2gtyEAoDwpeQCAAWV2dwBYFWUVaRVxAHACXxUAAAAAYxVyAGUA4wAXFXUA4wAZFWUAZQAAoM4iZSJkZ2UAAKDPImUAbgA7gKQApEBlI2Fycm93AAABbHJ7FX8V5SFmdACgtiFpImdodAAAoLchZQDkAG0VAAFjaYsVkRVvAG4AaQBuAPQAkwFuAHQAAKAxImwiY3R5AACgLSOACUFIYWJjZGVmaGlqbG9yc3R1d3oAuBW7Fb8V1RXgFegV+RUKFhUWHxZUFlcWZRbFFtsW7xb7FgUXChdyAPIAtAJhAHIAAKBlKQACZ2xyc8YVyhXOFdAV5yFlcgCgICDlIXRoAKA4IfIA9QxoAHagECAAoKMiawHZFd4VYSJyb3cAAKAPKWEA4wBfAgABYXnkFecV8iFvbg9hNGQAoUYhYW/tFfQVAAFnciEC8RVyAACgyiF0InNlcQAAoHcqgAFnbG0A/xUCFgUWO4CwALBAdABhALRjcCJ0eXYAAKCxKQABaXIOFhIW8yFodACgfykA4DXYId1hAHIAAAFschsWHRYAoMMhAKDCIYACYWVnc3YAKBauAjYWOhY+Fm0AAKHEIm9zLhY0Fm4AZABzoMQi9SFpdACgZiZhIm1tYQDdY2kAbgAAoPIiAKH3AGlvQxZRFmQAZQAAgfcAO29KFksW90BuI3RpbWVzAACgxyJuAPgAUBZjAHkAUmRjAG8CXhYAAAAAYhZyAG4AAKAeI28AcAAAoA0jgAJscHR1dwBuFnEWdRaSFp4W7CFhciRgZgAA4DXYVd0AotkCZW1wc30WhBaJFo0WcQBkoFAibwB0AACgUSJpIm51cwAAoDgi7CF1cwCgFCLxInVhcmUAoKEiYgBsAGUAYgBhAHIAdwBlAGQAZwDlANcAbgCAAWFkaAClFqoWtBZyAHIAbwD3APUMbwB3AG4AYQByAHIAbwB3APMA8xVhI3Jwb29uAAABbHK8FsAWZQBmAPQAHBZpAGcAaAD0AB4WYgHJFs8WawBhAHIAbwD3AJILbwLUFgAAAADYFnIAbgAAoB8jbwBwAACgDCOAAWNvdADhFukW7BYAAXJ55RboFgDgNdi53FVkbAAAoPYp8iFvaxFhAAFkcvMW9xZvAHQAAKDxImkA5qC/JVsSAAFhaP8WAhdyAPIANQNhAPIA1wvhIm5nbGUAoKYpAAFjaQ4XEBd5AF9k5yJyYXJyAKD/JwAJRGFjZGVmZ2xtbm9wcXJzdHV4MRc4F0YXWxcyBF4XaRd5F40XrBe0F78X2RcVGCEYLRg1GEAYAAFEbzUXgRZvAPQA+BUAAWNzPBdCF3UAdABlADuA6QDpQPQhZXIAoG4qAAJhaW95TRdQF1YXWhfyIW9uG2FyAGOgViI7gOoA6kDsIW9uAKBVIk1kbwB0ABdhAAFEcmIXZhdvAHQAAKBSIgDgNdgi3XKhmipuF3QXYQB2AGUAO4DoAOhAZKCWKm8AdAAAoJgqgKGZKmlscwCAF4UXhxfuInRlcnMAoOcjAKATIWSglSpvAHQAAKCXKoABYXBzAJMXlheiF2MAcgATYXQAeQBzogUinxcAAAAAoRdlAHQAAKAFInAAMaADIDMBqRerFwCgBCAAoAUgAAFnc7AXsRdLYXAAAKACIAABZ3C4F7sXbwBuABlhZgAA4DXYVt2AAWFscwDFF8sXzxdyAHOg1SJsAACg4yl1AHMAAKBxKmkAAKG1A2x21RfYF28AbgC1Y/VjAAJjc3V24BfoF/0XEBgAAWlv5BdWF3IAYwAAoFYiaQLuFwAAAADwF+0ADQThIW50AAFnbPUX+Rd0AHIAAKCWKuUhc3MAoJUqgAFhZWkAAxgGGAoYbABzAD1gcwB0AACgXyJ2AESgYSJEAACgeCrwImFyc2wAoOUpAAFEYRkYHRhvAHQAAKBTInIAcgAAoHEpgAFjZGkAJxgqGO0XcgAAoC8hbwD0AIwCAAFhaDEYMhi3YzuA8ADwQAABbXI5GD0YbAA7gOsA60BvAACgrCCAAWNpcABGGEgYSxhsACFgcwD0ACwEAAFlb08YVxhjAHQAYQB0AGkAbwDuABoEbgBlAG4AdABpAGEAbADlADME4Ql1GAAAgRgAAIMYiBgAAAAAoRilGAAAqhgAALsYvhjRGAAA1xgnGWwAbABpAG4AZwBkAG8AdABzAGUA8QBlF3kARGRtImFsZQAAoEAmgAFpbHIAjRiRGJ0Y7CFpZwCgA/tpApcYAAAAAJoYZwAAoAD7aQBnAACgBPsA4DXYI93sIWlnAKAB++whaWcA4GYAagCAAWFsdACvGLIYthh0AACgbSZpAGcAAKAC+24AcwAAoLElbwBmAJJh8AHCGAAAxhhmAADgNdhX3QABYWvJGMwYbADsAGsEdqDUIgCg2SphI3J0aW50AACgDSoAAWFv2hgiGQABY3PeGB8ZsQPnGP0YBRkSGRUZAAAdGbID7xjyGPQY9xj5GAAA+xg7gL0AvUAAoFMhO4C8ALxAAKBVIQCgWSEAoFshswEBGQAAAxkAoFQhAKBWIbQCCxkOGQAAAAAQGTuAvgC+QACgVyEAoFwhNQAAoFghtgEZGQAAGxkAoFohAKBdITgAAKBeIWwAAKBEIHcAbgAAoCIjYwByAADgNdi73IAIRWFiY2RlZmdpamxub3JzdHYARhlKGVoZXhlmGWkZkhmWGZkZnRmgGa0ZxhnLGc8Z4BkjGmygZyIAoIwqgAFjbXAAUBlTGVgZ9SF0ZfVhbQBhAOSgswM6FgCghipyImV2ZQAfYQABaXliGWUZcgBjAB1hM2RvAHQAIWGAoWUibHFzAMYEcBl6GfGhZSLOBAAAdhlsAGEAbgD0AN8EgKF+KmNkbACBGYQZjBljAACgqSpvAHQAb6CAKmyggioAoIQqZeDbIgD+cwAAoJQqcgAA4DXYJN3noGsirATtIWVsAKA3IWMAeQBTZIChdyJFYWoApxmpGasZAKCSKgCgpSoAoKQqAAJFYWVztBm2Gb0ZwhkAoGkicABwoIoq8iFveACgiipxoIgq8aCIKrUZaQBtAACg5yJwAGYAAOA12FjdYQB2AOUAYwIAAWNp0xnWGXIAAKAKIW0AAKFzImVs3BneGQCgjioAoJAqAIM+ADtjZGxxco0E6xn0GfgZ/BkBGgABY2nvGfEZAKCnKnIAAKB6Km8AdAAAoNci0CFhcgCglSl1ImVzdAAAoHwqgAJhZGVscwAKGvQZFhrVBCAa8AEPGgAAFBpwAHIAbwD4AFkZcgAAoHgpcQAAAWxxxAQbGmwAZQBzAPMASRlpAO0A5AQAAWVuJxouGnIjdG5lcXEAAOBpIgD+xQAsGgAFQWFiY2Vma29zeUAaQxpmGmoabRqDGocalhrCGtMacgDyAMwCAAJpbG1yShpOGlAaVBpyAHMA8ABxD2YAvWBpAGwA9AASBQABZHJYGlsaYwB5AEpkAKGUIWN3YBpkGmkAcgAAoEgpAKCtIWEAcgAAoA8h6SFyYyVhgAFhbHIAcxp7Gn8a8iF0c3WgZSZpAHQAAKBlJuwhaXAAoCYg4yFvbgCguSJyAADgNdgl3XMAAAFld4wakRphInJvdwAAoCUpYSJyb3cAAKAmKYACYW1vcHIAnxqjGqcauhq+GnIAcgAAoP8h9CFodACgOyJrAAABbHKsGrMaZSRmdGFycm93AACgqSHpJGdodGFycm93AKCqIWYAAOA12Fnd4iFhcgCgFSCAAWNsdADIGswa0BpyAADgNdi93GEAcwDoAGka8iFvaydhAAFicNca2xr1IWxsAKBDIOghZW4AoBAg4Qr2GgAA/RoAAAgbExsaGwAAIRs7GwAAAAA+G2IbmRuVG6sbAACyG80b0htjAHUAdABlADuA7QDtQAChYyBpeQEbBhtyAGMAO4DuAO5AOGQAAWN4CxsNG3kANWRjAGwAO4ChAKFAAAFmcssCFhsA4DXYJt1yAGEAdgBlADuA7ADsQIChSCFpbm8AJxsyGzYbAAFpbisbLxtuAHQAAKAMKnQAAKAtIuYhaW4AoNwpdABhAACgKSHsIWlnM2GAAWFvcABDG1sbXhuAAWNndABJG0sbWRtyACthgAFlbHAAcQVRG1UbaQBuAOUAyAVhAHIA9AByBWgAMWFmAACgtyJlAGQAtWEAoggiY2ZvdGkbbRt1G3kb4SFyZQCgBSFpAG4AdKAeImkAZQAAoN0pZABvAPQAWxsAoisiY2VscIEbhRuPG5QbYQBsAACguiIAAWdyiRuNG2UAcgDzACMQ4wCCG2EicmhrAACgFyryIW9kAKA8KgACY2dwdJ8boRukG6gbeQBRZG8AbgAvYWYAAOA12FrdYQC5Y3UAZQBzAHQAO4C/AL9AAAFjabUbuRtyAADgNdi+3G4AAKIIIkVkc3bCG8QbyBvQAwCg+SJvAHQAAKD1Inag9CIAoPMiaaBiIOwhZGUpYesB1hsAANkbYwB5AFZkbAA7gO8A70AAA2NmbW9zdeYb7hvyG/Ub+hsFHAABaXnqG+0bcgBjADVhOWRyAADgNdgn3eEhdGg3YnAAZgAA4DXYW93jAf8bAAADHHIAAOA12L/c8iFjeVhk6yFjeVRkAARhY2ZnaGpvcxUcGhwiHCYcKhwtHDAcNRzwIXBhdqC6A/BjAAFleR4cIRzkIWlsN2E6ZHIAAOA12CjdciJlZW4AOGFjAHkARWRjAHkAXGRwAGYAAOA12FzdYwByAADgNdjA3IALQUJFSGFiY2RlZmdoamxtbm9wcnN0dXYAXhxtHHEcdRx5HN8cBx0dHTwd3B3tHfEdAR4EHh0eLB5FHrwewx7hHgkfPR9LH4ABYXJ0AGQcZxxpHHIA8gBvB/IAxQLhIWlsAKAbKeEhcnIAoA4pZ6BmIgCgiyphAHIAAKBiKWMJjRwAAJAcAACVHAAAAAAAAAAAAACZHJwcAACmHKgcrRwAANIc9SF0ZTph7SJwdHl2AKC0KXIAYQDuAFoG4iFkYbtjZwAAoegnZGyhHKMcAKCRKeUAiwYAoIUqdQBvADuAqwCrQHIAgKOQIWJmaGxwc3QAuhy/HMIcxBzHHMoczhxmoOQhcwAAoB8pcwAAoB0p6wCyGnAAAKCrIWwAAKA5KWkAbQAAoHMpbAAAoKIhAKGrKmFl1hzaHGkAbAAAoBkpc6CtKgDgrSoA/oABYWJyAOUc6RztHHIAcgAAoAwpcgBrAACgcicAAWFr8Rz4HGMAAAFla/Yc9xx7YFtgAAFlc/wc/hwAoIspbAAAAWR1Ax0FHQCgjykAoI0pAAJhZXV5Dh0RHRodHB3yIW9uPmEAAWRpFR0YHWkAbAA8YewAowbiAPccO2QAAmNxcnMkHScdLB05HWEAAKA2KXUAbwDyoBwgqhEAAWR1MB00HeghYXIAoGcpcyJoYXIAAKBLKWgAAKCyIQCiZCJmZ3FzRB1FB5Qdnh10AIACYWhscnQATh1WHWUdbB2NHXIicm93AHSgkCFhAOkAzxxhI3Jwb29uAAABZHVeHWId7yF3bgCgvSFwAACgvCHlJGZ0YXJyb3dzAKDHIWkiZ2h0AIABYWhzAHUdex2DHXIicm93APOglCGdBmEAcgBwAG8AbwBuAPMAzgtxAHUAaQBnAGEAcgByAG8A9wBlGugkcmVldGltZXMAoMsi8aFkIk0HAACaHWwAYQBuAPQAXgcAon0qY2Rnc6YdqR2xHbcdYwAAoKgqbwB0AG+gfypyoIEqAKCDKmXg2iIA/nMAAKCTKoACYWRlZ3MAwB3GHcod1h3ZHXAAcAByAG8A+ACmHG8AdAAAoNYicQAAAWdxzx3SHXQA8gBGB2cAdADyAHQcdADyAFMHaQDtAGMHgAFpbHIA4h3mHeod8yFodACgfClvAG8A8gDKBgDgNdgp3UWgdiIAoJEqYQH1Hf4dcgAAAWR1YB35HWygvCEAoGopbABrAACghCVjAHkAWWQAomoiYWNodAweDx4VHhkecgDyAGsdbwByAG4AZQDyAGAW4SFyZACgaylyAGkAAKD6JQABaW8hHiQe5CFvdEBh9SFzdGGgsCPjIWhlAKCwIwACRWFlczMeNR48HkEeAKBoInAAcKCJKvIhb3gAoIkqcaCHKvGghyo0HmkAbQAAoOYiAARhYm5vcHR3elIeXB5fHoUelh6mHqsetB4AAW5yVh5ZHmcAAKDsJ3IAAKD9IXIA6wCwBmcAgAFsbXIAZh52Hnse5SFmdAABYXKIB2weaQBnAGgAdABhAHIAcgBvAPcAkwfhInBzdG8AoPwnaQBnAGgAdABhAHIAcgBvAPcAmgdwI2Fycm93AAABbHKNHpEeZQBmAPQAxhxpImdodAAAoKwhgAFhZmwAnB6fHqIecgAAoIUpAOA12F3ddQBzAACgLSppIm1lcwAAoDQqYQGvHrMecwB0AACgFyLhAIoOZaHKJbkeRhLuIWdlAKDKJWEAcgBsoCgAdAAAoJMpgAJhY2htdADMHs8e1R7bHt0ecgDyAJ0GbwByAG4AZQDyANYWYQByAGSgyyEAoG0pAKAOIHIAaQAAoL8iAANhY2hpcXTrHu8e1QfzHv0eBh/xIXVvAKA5IHIAAOA12MHcbQDloXIi+h4AAPweAKCNKgCgjyoAAWJ19xwBH28AcqAYIACgGiDyIW9rQmEAhDwAO2NkaGlscXJCBhcfxh0gHyQfKB8sHzEfAAFjaRsfHR8AoKYqcgAAoHkqcgBlAOUAkx3tIWVzAKDJIuEhcnIAoHYpdSJlc3QAAKB7KgABUGk1HzkfYQByAACglillocMlAgdfEnIAAAFkdUIfRx9zImhhcgAAoEop6CFhcgCgZikAAWVuTx9WH3IjdG5lcXEAAOBoIgD+xQBUHwAHRGFjZGVmaGlsbm9wc3VuH3Ifoh+rH68ftx+7H74f5h/uH/MfBwj/HwsgxCFvdACgOiIAAmNscHJ5H30fiR+eH3IAO4CvAK9AAAFldIEfgx8AoEImZaAgJ3MAZQAAoCAnc6CmIXQAbwCAoaYhZGx1AJQfmB+cH28AdwDuAHkDZQBmAPQA6gbwAOkO6yFlcgCgriUAAW95ph+qH+0hbWEAoCkqPGThIXNoAKAUIOElc3VyZWRhbmdsZQCgISJyAADgNdgq3W8AAKAnIYABY2RuAMQfyR/bH3IAbwA7gLUAtUBhoiMi0B8AANMf1x9zAPQAKxFpAHIAAKDwKm8AdAA7gLcAt0B1AHMA4qESIh4TAADjH3WgOCIAoCoqYwHqH+0fcAAAoNsq8gB+GnAAbAB1APMACAgAAWRw9x/7H+UhbHMAoKciZgAA4DXYXt0AAWN0AyAHIHIAAOA12MLc8CFvcwCgPiJsobwDECAVIPQiaW1hcACguCJhAPAAEyAADEdMUlZhYmNkZWZnaGlqbG1vcHJzdHV2dzwgRyBmIG0geSCqILgg2iDeIBEhFSEyIUMhTSFQIZwhnyHSIQAiIyKLIrEivyIUIwABZ3RAIEMgAODZIjgD9uBrItIgBwmAAWVsdABNIF8gYiBmAHQAAAFhclMgWCByInJvdwAAoM0h6SRnaHRhcnJvdwCgziEA4NgiOAP24Goi0iBfCekkZ2h0YXJyb3cAoM8hAAFEZHEgdSDhIXNoAKCvIuEhc2gAoK4igAJiY25wdACCIIYgiSCNIKIgbABhAACgByL1IXRlRGFnAADgICLSIACiSSJFaW9wlSCYIJwgniAA4HAqOANkAADgSyI4A3MASWFyAG8A+AAyCnUAcgBhoG4mbADzoG4mmwjzAa8gAACzIHAAO4CgAKBAbQBwAOXgTiI4AyoJgAJhZW91eQDBIMogzSDWINkg8AHGIAAAyCAAoEMqbwBuAEhh5CFpbEZhbgBnAGSgRyJvAHQAAOBtKjgDcAAAoEIqPWThIXNoAKATIACjYCJBYWRxc3jpIO0g+SD+IAIhDCFyAHIAAKDXIXIAAAFocvIg9SBrAACgJClvoJch9wAGD28AdAAA4FAiOAN1AGkA9gC7CAABZWkGIQohYQByAACgKCntAN8I6SFzdPOgBCLlCHIAAOA12CvdAAJFZXN0/wgcISshLiHxoXEiIiEAABMJ8aFxIgAJAAAnIWwAYQBuAPQAEwlpAO0AGQlyoG8iAKBvIoABQWFwADghOyE/IXIA8gBeIHIAcgAAoK4hYQByAACg8ipzogsiSiEAAAAAxwtkoPwiAKD6ImMAeQBaZIADQUVhZGVzdABcIV8hYiFmIWkhkyGWIXIA8gBXIADgZiI4A3IAcgAAoJohcgAAoCUggKFwImZxcwBwIYQhjiF0AAABYXJ1IXohcgByAG8A9wBlIWkAZwBoAHQAYQByAHIAbwD3AD4h8aFwImAhAACKIWwAYQBuAPQAZwlz4H0qOAMAoG4iaQDtAG0JcqBuImkA5aDqIkUJaQDkADoKAAFwdKMhpyFmAADgNdhf3YCBrAA7aW4AriGvIcchrEBuAIChCSJFZHYAtyG6Ib8hAOD5IjgDbwB0AADg9SI4A+EB1gjEIcYhAKD3IgCg9iJpAHagDCLhAagJzyHRIQCg/iIAoP0igAFhb3IA2CHsIfEhcgCAoSYiYXN0AOAh5SHpIWwAbABlAOwAywhsAADg/SrlIADgAiI4A2wiaW50AACgFCrjoYAi9yEAAPohdQDlAJsJY+CvKjgDZaCAIvEAkwkAAkFhaXQHIgoiFyIeInIA8gBsIHIAcgAAoZshY3cRIhQiAOAzKTgDAOCdITgDZyRodGFycm93AACgmyFyAGkA5aDrIr4JgANjaGltcHF1AC8iPCJHIpwhTSJQIloigKGBImNlcgA2Iv0JOSJ1AOUABgoA4DXYw9zvIXJ0bQKdIQAAAABEImEAcgDhAOEhbQBloEEi8aBEIiYKYQDyAMsIcwB1AAABYnBWIlgi5QDUCeUA3wmAAWJjcABgInMieCKAoYQiRWVzAGci7glqIgDgxSo4A2UAdABl4IIi0iBxAPGgiCJoImMAZaCBIvEA/gmAoYUiRWVzAH8iFgqCIgDgxio4A2UAdABl4IMi0iBxAPGgiSKAIgACZ2lscpIilCKaIpwi7AAMCWwAZABlADuA8QDxQOcAWwlpI2FuZ2xlAAABbHKkIqoi5SFmdGWg6iLxAEUJaSJnaHQAZaDrIvEAvgltoL0DAKEjAGVzuCK8InIAbwAAoBYhcAAAoAcggARESGFkZ2lscnMAziLSItYi2iLeIugi7SICIw8j4SFzaACgrSLhIXJyAKAEKXAAAOBNItIg4SFzaACgrCIAAWV04iLlIgDgZSLSIADgPgDSIG4iZmluAACg3imAAUFldADzIvci+iJyAHIAAKACKQDgZCLSIHLgPADSIGkAZQAA4LQi0iAAAUF0BiMKI3IAcgAAoAMp8iFpZQDgtSLSIGkAbQAA4Dwi0iCAAUFhbgAaIx4jKiNyAHIAAKDWIXIAAAFociMjJiNrAACgIylvoJYh9wD/DuUhYXIAoCcpUxJqFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVCMAAF4jaSN/I4IjjSOeI8AUAAAAAKYjwCMAANoj3yMAAO8jHiQvJD8kRCQAAWNzVyNsFHUAdABlADuA8wDzQAABaXlhI2cjcgBjoJoiO4D0APRAPmSAAmFiaW9zAHEjdCN3I3EBeiNzAOgAdhTsIWFjUWF2AACgOCrvIWxkAKC8KewhaWdTYQABY3KFI4kjaQByAACgvykA4DXYLN1vA5QjAAAAAJYjAACcI24A22JhAHYAZQA7gPIA8kAAoMEpAAFibaEjjAphAHIAAKC1KQACYWNpdKwjryO6I70jcgDyAFkUAAFpcrMjtiNyAACgvinvIXNzAKC7KW4A5QDZCgCgwCmAAWFlaQDFI8gjyyNjAHIATWFnAGEAyWOAAWNkbgDRI9Qj1iPyIW9uv2MAoLYpdQDzAHgBcABmAADgNdhg3YABYWVsAOQj5yPrI3IAAKC3KXIAcAAAoLkpdQDzAHwBAKMoImFkaW9zdvkj/CMPJBMkFiQbJHIA8gBeFIChXSplZm0AAyQJJAwkcgBvoDQhZgAAoDQhO4CqAKpAO4C6ALpA5yFvZgCgtiJyAACgVipsIm9wZQAAoFcqAKBbKoABY2xvACMkJSQrJPIACCRhAHMAaAA7gPgA+EBsAACgmCJpAGwBMyQ4JGQAZQA7gPUA9UBlAHMAYaCXInMAAKA2Km0AbAA7gPYA9kDiIWFyAKA9I+EKXiQAAHokAAB8JJQkAACYJKkkAAAAALUkEQsAAPAkAAAAAAQleiUAAIMlcgCAoSUiYXN0AGUkbyQBCwCBtgA7bGokayS2QGwAZQDsABgDaQJ1JAAAAAB4JG0AAKDzKgCg/Sp5AD9kcgCAAmNpbXB0AIUkiCSLJJkSjyRuAHQAJWBvAGQALmBpAGwAAKAwIOUhbmsAoDEgcgAA4DXYLd2AAWltbwCdJKAkpCR2oMYD1WNtAGEA9AD+B24AZQAAoA4m9KHAA64kAAC0JGMjaGZvcmsAAKDUItZjAAFhdbgkxCRuAAABY2u9JMIkawBooA8hAKAOIfYAaRpzAACkKwBhYmNkZW1zdNMkIRPXJNsk4STjJOck6yTjIWlyAKAjKmkAcgAAoCIqAAFvdYsW3yQAoCUqAKByKm4AO4CxALFAaQBtAACgJip3AG8AAKAnKoABaXB1APUk+iT+JO4idGludACgFSpmAADgNdhh3W4AZAA7gKMAo0CApHoiRWFjZWlub3N1ABMlFSUYJRslTCVRJVklSSV1JQCgsypwAACgtyp1AOUAPwtjoK8qgKJ6ImFjZW5zACclLSU0JTYlSSVwAHAAcgBvAPgAFyV1AHIAbAB5AGUA8QA/C/EAOAuAAWFlcwA8JUElRSXwInByb3gAoLkqcQBxAACgtSppAG0AAKDoImkA7QBEC20AZQDzoDIgIguAAUVhcwBDJVclRSXwAEAlgAFkZnAATwtfJXElgAFhbHMAZSVpJW0l7CFhcgCgLiPpIW5lAKASI/UhcmYAoBMjdKAdIu8AWQvyIWVsAKCwIgABY2l9JYElcgAA4DXYxdzIY24iY3NwAACgCCAAA2Zpb3BzdZElKxuVJZolnyWkJXIAAOA12C7dcABmAADgNdhi3XIiaW1lAACgVyBjAHIAAOA12MbcgAFhZW8AqiW6JcAldAAAAWVpryW2JXIAbgBpAG8AbgDzABkFbgB0AACgFipzAHQAZaA/APEACRj0AG0LgApBQkhhYmNkZWZoaWxtbm9wcnN0dXgA4yXyJfYl+iVpJpAmpia9JtUm5ib4JlonaCdxJ3UnnietJ7EnyCfiJ+cngAFhcnQA6SXsJe4lcgDyAJkM8gD6AuEhaWwAoBwpYQByAPIA3BVhAHIAAKBkKYADY2RlbnFydAAGJhAmEyYYJiYmKyZaJgABZXUKJg0mAOA9IjEDdABlAFVhaQDjACAN7SJwdHl2AKCzKWcAgKHpJ2RlbAAgJiImJCYAoJIpAKClKeUA9wt1AG8AO4C7ALtAcgAApZIhYWJjZmhscHN0dz0mQCZFJkcmSiZMJk4mUSZVJlgmcAAAoHUpZqDlIXMAAKAgKQCgMylzAACgHinrALka8ACVHmwAAKBFKWkAbQAAoHQpbAAAoKMhAKCdIQABYWleJmImaQBsAACgGilvAG6gNiJhAGwA8wB2C4ABYWJyAG8mciZ2JnIA8gAvEnIAawAAoHMnAAFha3omgSZjAAABZWt/JoAmfWBdYAABZXOFJocmAKCMKWwAAAFkdYwmjiYAoI4pAKCQKQACYWV1eZcmmiajJqUm8iFvbllhAAFkaZ4moSZpAGwAV2HsAA8M4gCAJkBkAAJjbHFzrSawJrUmuiZhAACgNylkImhhcgAAoGkpdQBvAPKgHSCjAWgAAKCzIYABYWNnAMMm0iaUC2wAgKEcIWlwcwDLJs4migxuAOUAoAxhAHIA9ADaC3QAAKCtJYABaWxyANsm3ybjJvMhaHQAoH0pbwBvAPIANgwA4DXYL90AAWFv6ib1JnIAAAFkde8m8SYAoMEhbKDAIQCgbCl2oMED8WOAAWducwD+Jk4nUCdoAHQAAANhaGxyc3QKJxInISc1Jz0nRydyInJvdwB0oJIhYQDpAFYmYSNycG9vbgAAAWR1GiceJ28AdwDuAPAmcAAAoMAh5SFmdAABYWgnJy0ncgByAG8AdwDzAAkMYQByAHAAbwBvAG4A8wATBGklZ2h0YXJyb3dzAACgySFxAHUAaQBnAGEAcgByAG8A9wBZJugkcmVldGltZXMAoMwiZwDaYmkAbgBnAGQAbwB0AHMAZQDxABwYgAFhaG0AYCdjJ2YncgDyAAkMYQDyABMEAKAPIG8idXN0AGGgsSPjIWhlAKCxI+0haWQAoO4qAAJhYnB0fCeGJ4knmScAAW5ygCeDJ2cAAKDtJ3IAAKD+IXIA6wAcDIABYWZsAI8nkieVJ3IAAKCGKQDgNdhj3XUAcwAAoC4qaSJtZXMAAKA1KgABYXCiJ6gncgBnoCkAdAAAoJQp7yJsaW50AKASKmEAcgDyADwnAAJhY2hxuCe8J6EMwCfxIXVvAKA6IHIAAOA12MfcAAFidYAmxCdvAPKgGSCoAYABaGlyAM4n0ifWJ3IAZQDlAE0n7SFlcwCgyiJpAIChuSVlZmwAXAxjEt4n9CFyaQCgzinsInVoYXIAoGgpAKAeIWENBSgJKA0oSyhVKIYoAACLKLAoAAAAAOMo5ygAABApJCkxKW0pcSmHKaYpAACYKgAAAACxKmMidXRlAFthcQB1AO8ABR+ApHsiRWFjZWlucHN5ABwoHignKCooLygyKEEoRihJKACgtCrwASMoAAAlKACguCpvAG4AYWF1AOUAgw1koLAqaQBsAF9hcgBjAF1hgAFFYXMAOCg6KD0oAKC2KnAAAKC6KmkAbQAAoOki7yJsaW50AKATKmkA7QCIDUFkbwB0AGKixSKRFgAAAABTKACgZiqAA0FhY21zdHgAYChkKG8ocyh1KHkogihyAHIAAKDYIXIAAAFocmkoayjrAJAab6CYIfcAzAd0ADuApwCnQGkAO2D3IWFyAKApKW0AAAFpbn4ozQBuAHUA8wDOAHQAAKA2J3IA7+A12DDdIxkAAmFjb3mRKJUonSisKHIAcAAAoG8mAAFoeZkonChjAHkASWRIZHIAdABtAqUoAAAAAKgoaQDkAFsPYQByAGEA7ABsJDuArQCtQAABZ22zKLsobQBhAAChwwNmdroouijCY4CjPCJkZWdsbnByAMgozCjPKNMo1yjaKN4obwB0AACgairxoEMiCw5FoJ4qAKCgKkWgnSoAoJ8qZQAAoEYi7CF1cwCgJCrhIXJyAKByKWEAcgDyAPwMAAJhZWl07Sj8KAEpCCkAAWxz8Sj4KGwAcwBlAHQAbQDpAH8oaABwAACgMyrwImFyc2wAoOQpAAFkbFoPBSllAACgIyNloKoqc6CsKgDgrCoA/oABZmxwABUpGCkfKfQhY3lMZGKgLwBhoMQpcgAAoD8jZgAA4DXYZN1hAAABZHIoKRcDZQBzAHWgYCZpAHQAAKBgJoABY3N1ADYpRilhKQABYXU6KUApcABzoJMiAOCTIgD+cABzoJQiAOCUIgD+dQAAAWJwSylWKQChjyJlcz4NUCllAHQAZaCPIvEAPw0AoZAiZXNIDVspZQB0AGWgkCLxAEkNAKGhJWFmZilbBHIAZQFrKVwEAKChJWEAcgDyAAMNAAJjZW10dyl7KX8pgilyAADgNdjI3HQAbQDuAM4AaQDsAAYpYQByAOYAVw0AAWFyiimOKXIA5qAGJhESAAFhbpIpoylpImdodAAAAWVwmSmgKXAAcwBpAGwAbwDuANkXaADpAKAkcwCvYIACYmNtbnAArin8KY4NJSooKgCkgiJFZGVtbnByc7wpvinCKcgpzCnUKdgp3CkAoMUqbwB0AACgvSpkoIYibwB0AACgwyr1IWx0AKDBKgABRWXQKdIpAKDLKgCgiiLsIXVzAKC/KuEhcnIAoHkpgAFlaXUA4inxKfQpdAAAoYIiZW7oKewpcQDxoIYivSllAHEA8aCKItEpbQAAoMcqAAFicPgp+ikAoNUqAKDTKmMAgKJ7ImFjZW5zAAcqDSoUKhYqRihwAHAAcgBvAPgAIyh1AHIAbAB5AGUA8QCDDfEAfA2AAWFlcwAcKiIqPShwAHAAcgBvAPgAPChxAPEAOShnAACgaiYApoMiMTIzRWRlaGxtbnBzPCo/KkIqRSpHKlIqWCpjKmcqaypzKncqO4C5ALlAO4CyALJAO4CzALNAAKDGKgABb3NLKk4qdAAAoL4qdQBiAACg2CpkoIcibwB0AACgxCpzAAABb3VdKmAqbAAAoMknYgAAoNcq4SFycgCgeyn1IWx0AKDCKgABRWVvKnEqAKDMKgCgiyLsIXVzAKDAKoABZWl1AH0qjCqPKnQAAKGDImVugyqHKnEA8aCHIkYqZQBxAPGgiyJwKm0AAKDIKgABYnCTKpUqAKDUKgCg1iqAAUFhbgCdKqEqrCpyAHIAAKDZIXIAAAFocqYqqCrrAJUab6CZIfcAxQf3IWFyAKAqKWwAaQBnADuA3wDfQOELzyrZKtwq6SrsKvEqAAD1KjQrAAAAAAAAAAAAAEwrbCsAAHErvSsAAAAAAADRK3IC1CoAAAAA2CrnIWV0AKAWI8RjcgDrAOUKgAFhZXkA4SrkKucq8iFvbmVh5CFpbGNhQmRvAPQAIg5sInJlYwAAoBUjcgAA4DXYMd0AAmVpa2/7KhIrKCsuK/IBACsAAAkrZQAAATRm6g0EK28AcgDlAOsNYQBzorgDECsAAAAAEit5AG0A0WMAAWNuFislK2sAAAFhcxsrIStwAHAAcgBvAPgAFw5pAG0AAKA8InMA8AD9DQABYXMsKyEr8AAXDnIAbgA7gP4A/kDsATgrOyswG2QA5QBnAmUAcwCAgdcAO2JkAEMrRCtJK9dAYaCgInIAAKAxKgCgMCqAAWVwcwBRK1MraSvhAAkh4qKkIlsrXysAAAAAYytvAHQAAKA2I2kAcgAAoPEqb+A12GXdcgBrAACg2irhAHgociJpbWUAAKA0IIABYWlwAHYreSu3K2QA5QC+DYADYWRlbXBzdACFK6MrmiunK6wrsCuzK24iZ2xlAACitSVkbHFykCuUK5ornCvvIXduAKC/JeUhZnRloMMl8QACBwCgXCJpImdodABloLkl8QBdDG8AdAAAoOwlaSJudXMAAKA6KuwhdXMAoDkqYgAAoM0p6SFtZQCgOyrlInppdW0AoOIjgAFjaHQAwivKK80rAAFyecYrySsA4DXYydxGZGMAeQBbZPIhb2tnYQABaW/UK9creAD0ANERaCJlYWQAAAFsct4r5ytlAGYAdABhAHIAcgBvAPcAXQbpJGdodGFycm93AKCgIQAJQUhhYmNkZmdobG1vcHJzdHV3CiwNLBEsHSwnLDEsQCxLLFIsYix6LIQsjyzLLOgs7Sz/LAotcgDyAAkDYQByAACgYykAAWNyFSwbLHUAdABlADuA+gD6QPIACQ1yAOMBIywAACUseQBeZHYAZQBtYQABaXkrLDAscgBjADuA+wD7QENkgAFhYmgANyw6LD0scgDyANEO7CFhY3FhYQDyAOAOAAFpckQsSCzzIWh0AKB+KQDgNdgy3XIAYQB2AGUAO4D5APlAYQFWLF8scgAAAWxyWixcLACgvyEAoL4hbABrAACggCUAAWN0Zix2LG8CbCwAAAAAcyxyAG4AZaAcI3IAAKAcI28AcAAAoA8jcgBpAACg+CUAAWFsfiyBLGMAcgBrYTuAqACoQAABZ3CILIssbwBuAHNhZgAA4DXYZt0AA2FkaGxzdZksniynLLgsuyzFLHIAcgBvAPcACQ1vAHcAbgBhAHIAcgBvAPcA2A5hI3Jwb29uAAABbHKvLLMsZQBmAPQAWyxpAGcAaAD0AF0sdQDzAKYOaQAAocUDaGzBLMIs0mNvAG4AxWPwI2Fycm93cwCgyCGAAWNpdADRLOEs5CxvAtcsAAAAAN4scgBuAGWgHSNyAACgHSNvAHAAAKAOI24AZwBvYXIAaQAAoPklYwByAADgNdjK3IABZGlyAPMs9yz6LG8AdAAAoPAi7CFkZWlhaQBmoLUlAKC0JQABYW0DLQYtcgDyAMosbAA7gPwA/EDhIm5nbGUAoKcpgAdBQkRhY2RlZmxub3Byc3oAJy0qLTAtNC2bLZ0toS2/LcMtxy3TLdgt3C3gLfwtcgDyABADYQByAHag6CoAoOkqYQBzAOgA/gIAAW5yOC08LechcnQAoJwpgANla25wcnN0AJkpSC1NLVQtXi1iLYItYQBwAHAA4QAaHG8AdABoAGkAbgDnAKEXgAFoaXIAoSmzJFotbwBwAPQAdCVooJUh7wD4JgABaXVmLWotZwBtAOEAuygAAWJwbi14LXMjZXRuZXEAceCKIgD+AODLKgD+cyNldG5lcQBx4IsiAP4A4MwqAP4AAWhyhi2KLWUAdADhABIraSNhbmdsZQAAAWxyki2WLeUhZnQAoLIiaSJnaHQAAKCzInkAMmThIXNoAKCiIoABZWxyAKcttC24LWKiKCKuLQAAAACyLWEAcgAAoLsicQAAoFoi7CFpcACg7iIAAWJ0vC1eD2EA8gBfD3IAAOA12DPddAByAOkAlS1zAHUAAAFicM0t0C0A4IIi0iAA4IMi0iBwAGYAAOA12GfdcgBvAPAAWQt0AHIA6QCaLQABY3XkLegtcgAA4DXYy9wAAWJw7C30LW4AAAFFZXUt8S0A4IoiAP5uAAABRWV/LfktAOCLIgD+6SJnemFnAKCaKYADY2Vmb3BycwANLhAuJS4pLiMuLi40LukhcmN1YQABZGkULiEuAAFiZxguHC5hAHIAAKBfKmUAcaAnIgCgWSLlIXJwAKAYIXIAAOA12DTdcABmAADgNdho3WWgQCJhAHQA6ABqD2MAcgAA4DXYzNzjCuQRUC4AAFQuAABYLmIuAAAAAGMubS5wLnQuAAAAAIguki4AAJouJxIqEnQAcgDpAB0ScgAA4DXYNd0AAUFhWy5eLnIA8gDnAnIA8gCTB75jAAFBYWYuaS5yAPIA4AJyAPIAjAdhAPAAeh5pAHMAAKD7IoABZHB0APgReS6DLgABZmx9LoAuAOA12GnddQDzAP8RaQBtAOUABBIAAUFhiy6OLnIA8gDuAnIA8gCaBwABY3GVLgoScgAA4DXYzdwAAXB0nS6hLmwAdQDzACUScgDpACASAARhY2VmaW9zdbEuvC7ELsguzC7PLtQu2S5jAAABdXm2LrsudABlADuA/QD9QE9kAAFpecAuwy5yAGMAd2FLZG4AO4ClAKVAcgAA4DXYNt1jAHkAV2RwAGYAAOA12GrdYwByAADgNdjO3AABY23dLt8ueQBOZGwAO4D/AP9AAAVhY2RlZmhpb3N38y73Lv8uAi8MLxAvEy8YLx0vIi9jInV0ZQB6YQABYXn7Lv4u8iFvbn5hN2RvAHQAfGEAAWV0Bi8KL3QAcgDmAB8QYQC2Y3IAAOA12DfdYwB5ADZk5yJyYXJyAKDdIXAAZgAA4DXYa91jAHIAAOA12M/cAAFqbiYvKC8AoA0gagAAoAwg");
+//# sourceMappingURL=decode-data-html.js.map
+
+/***/ }),
+
+/***/ 6217:
+/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
+
+"use strict";
+
+// Generated using scripts/write-decode-map.ts
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.xmlDecodeTree = void 0;
+const decode_shared_js_1 = __nccwpck_require__(7307);
+exports.xmlDecodeTree = (0, decode_shared_js_1.decodeBase64)("AAJhZ2xxBwARABMAFQBtAg0AAAAAAA8AcAAmYG8AcwAnYHQAPmB0ADxg9SFvdCJg");
+//# sourceMappingURL=decode-data-xml.js.map
+
+/***/ }),
+
+/***/ 8069:
+/***/ ((__unused_webpack_module, exports) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.BinTrieFlags = void 0;
+/**
+ * Bit flags & masks for the binary trie encoding used for entity decoding.
+ *
+ * Bit layout (16 bits total):
+ * 15..14 VALUE_LENGTH   (+1 encoding; 0 => no value)
+ * 13     FLAG13.        If valueLength>0: semicolon required flag (implicit ';').
+ *                       If valueLength==0: compact run flag.
+ * 12..7  BRANCH_LENGTH  Branch length (0 => single branch in 6..0 if jumpOffset==char) OR run length (when compact run)
+ * 6..0   JUMP_TABLE     Jump offset (jump table) OR single-branch char code OR first run char
+ */
+var BinTrieFlags;
+(function (BinTrieFlags) {
+    BinTrieFlags[BinTrieFlags["VALUE_LENGTH"] = 49152] = "VALUE_LENGTH";
+    BinTrieFlags[BinTrieFlags["FLAG13"] = 8192] = "FLAG13";
+    BinTrieFlags[BinTrieFlags["BRANCH_LENGTH"] = 8064] = "BRANCH_LENGTH";
+    BinTrieFlags[BinTrieFlags["JUMP_TABLE"] = 127] = "JUMP_TABLE";
+})(BinTrieFlags || (exports.BinTrieFlags = BinTrieFlags = {}));
+//# sourceMappingURL=bin-trie-flags.js.map
+
+/***/ }),
+
+/***/ 7307:
+/***/ ((__unused_webpack_module, exports) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.decodeBase64 = decodeBase64;
+/*
+ * Shared base64 decode helper for generated decode data.
+ * Assumes global atob is available.
+ */
+function decodeBase64(input) {
+    const binary = 
+    // eslint-disable-next-line n/no-unsupported-features/node-builtins
+    typeof atob === "function"
+        ? // Browser (and Node >=16)
+            // eslint-disable-next-line n/no-unsupported-features/node-builtins
+            atob(input)
+        : // Older Node versions (<16)
+            // eslint-disable-next-line n/no-unsupported-features/node-builtins
+            typeof Buffer.from === "function"
+                ? // eslint-disable-next-line n/no-unsupported-features/node-builtins
+                    Buffer.from(input, "base64").toString("binary")
+                : // eslint-disable-next-line unicorn/no-new-buffer, n/no-deprecated-api
+                    new Buffer(input, "base64").toString("binary");
+    const evenLength = binary.length & ~1; // Round down to even length
+    const out = new Uint16Array(evenLength / 2);
+    for (let index = 0, outIndex = 0; index < evenLength; index += 2) {
+        const lo = binary.charCodeAt(index);
+        const hi = binary.charCodeAt(index + 1);
+        out[outIndex++] = lo | (hi << 8);
+    }
+    return out;
+}
+//# sourceMappingURL=decode-shared.js.map
 
 /***/ })
 
