@@ -24,11 +24,12 @@ How to build, test, and release this action.
 npm ci                    # install exact deps from package-lock.json
 npm run build             # tsc: src/*.ts -> lib/*.js (type-check)
 npm test                  # unit tests (__tests__/main.test.ts) + coverage
-npm run test-integration  # integration tests (downloads and installs QtIFW for real)
+npm run test-integration  # integration tests: real install, and runs dist/index.js end to end (run 'npm run package' first)
 npm run format            # prettier --write
 npm run format-check      # prettier --check
+npm run lint              # eslint (eslint.config.mjs)
 npm run package           # ncc bundles everything into dist/index.js
-npm run all               # build + format + package + test (what CI's test-build.yml runs)
+npm run all               # build + format + lint + package + test (what CI's test-build.yml runs)
 ```
 
 Notes:

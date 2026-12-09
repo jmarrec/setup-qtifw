@@ -12,25 +12,59 @@ import * as os from 'os';
 
 const DIRNAME = path.dirname(fileURLToPath(import.meta.url));
 
-// shows how the runner will run a javascript action with env / stdout protocol
-test('integration test', async () => {
-  //process.env['RUNNER_TEMP'] =
-  //  process.env['RUNNER_TEMP'] || path.join(process.cwd(), '.tmp/');
-
-  const workingDirectory = installQtIFW.getWorkingQtIFWWorkingDirectory();
-  const installDirectory = path.join(workingDirectory, 'install');
-
-  // Wipe the install if it exists...
-  deleteFolderRecursive(workingDirectory);
-
-  process.env['INPUT_QTIFW-VERSION'] = '4.x';
-  const np = process.execPath;
-  const ip = path.join(DIRNAME, '..', 'lib', 'main.js');
-  const options: cp.ExecFileSyncOptions = {
-    env: process.env
+// Run the bundled action (dist/index.js, so run 'npm run package' first) the way the runner does:
+// inputs as INPUT_* env vars, outputs as '::set-output' lines on stdout since GITHUB_OUTPUT is not set.
+// GITHUB_ACTIONS is unset so the Linux apt-get step is skipped.
+function runAction(qtifwVersion: string, workingDirectory: string) {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    QT_IFW_WORKING_DIR: workingDirectory,
+    'INPUT_QTIFW-VERSION': qtifwVersion
   };
-  console.log(cp.execFileSync(np, [ip], options).toString());
-});
+  for (const key of ['GITHUB_ACTIONS', 'GITHUB_OUTPUT', 'GITHUB_PATH']) {
+    delete env[key];
+  }
+  return cp.spawnSync(
+    process.execPath,
+    [path.join(DIRNAME, '..', 'dist', 'index.js')],
+    {env, encoding: 'utf8'}
+  );
+}
+
+test('dist/index.js installs QtIFW end to end', () => {
+  const workingDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'qtifw-'));
+  try {
+    const result = runAction('4.11', workingDirectory);
+    expect(result.status, result.stdout + result.stderr).toEqual(0);
+    expect(result.stdout).toMatch(
+      /::set-output name=qtifw-version::4\.11\.\d+/
+    );
+    expect(result.stdout).toMatch(
+      /::set-output name=qtifw-archive-url::https:\/\/download\.qt\.io\/online\/qtsdkrepository\/.*\.7z/
+    );
+    const binDir = path.join(workingDirectory, 'install', 'bin');
+    expect(result.stdout).toContain(
+      `::set-output name=qtifw-bin-dir::${binDir}`
+    );
+    const exe = process.platform === 'win32' ? '.exe' : '';
+    expect(fs.existsSync(path.join(binDir, `binarycreator${exe}`))).toBe(true);
+  } finally {
+    deleteFolderRecursive(workingDirectory);
+  }
+}, 300000);
+
+test('dist/index.js fails with a message for an unavailable version', () => {
+  const workingDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'qtifw-'));
+  try {
+    const result = runAction('4.6', workingDirectory);
+    expect(result.status).toEqual(1);
+    expect(result.stdout).toMatch(
+      /::error::Invalid version given: available versions for '\w+' are: 4\./
+    );
+  } finally {
+    deleteFolderRecursive(workingDirectory);
+  }
+}, 60000);
 
 test('installQtIFW downloads, verifies and extracts the archive', async () => {
   const workingDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'qtifw-'));
