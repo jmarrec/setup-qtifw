@@ -4,8 +4,8 @@ import * as installQtIFW from '../src/install-qtifw';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
+import * as net from 'net';
 import * as semver from 'semver';
-import axios from 'axios';
 
 test('getOnlineRepoOsFolder', () => {
   expect(findQtIFW.getOnlineRepoOsFolder('linux', 'x64')).toEqual('linux_x64');
@@ -86,6 +86,30 @@ it('should test async errors', async () => {
     .toThrow(
       /Invalid version given: available versions for 'linux_x64' are: \d.{10,}/
     );
+});
+
+test('httpGet fails right away on a 404', async () => {
+  const start = Date.now();
+  await expect(
+    findQtIFW.httpGet(`${findQtIFW.ONLINE_REPO_URL}does_not_exist/`)
+  ).rejects.toMatch(/Failed request to .*: HTTP 404/);
+  // No retry delays for a 404
+  expect(Date.now() - start).toBeLessThan(1000);
+});
+
+test('httpGet retries then fails on network errors', async () => {
+  // Grab a free port, then close it so the connection is refused
+  const server = net.createServer();
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as net.AddressInfo).port;
+  await new Promise(resolve => server.close(resolve));
+
+  const start = Date.now();
+  await expect(
+    findQtIFW.httpGet(`http://127.0.0.1:${port}/`, 2)
+  ).rejects.toMatch(/Failed request to .*: .*ECONNREFUSED/);
+  // One retry, after a 1s delay
+  expect(Date.now() - start).toBeGreaterThanOrEqual(1000);
 });
 
 test('getIfwFolderForVersion', () => {
@@ -170,7 +194,7 @@ test('getArchiveLinkForSpecificVersion URL actually exists', async () => {
     'linux',
     'x64'
   );
-  const resp = await axios.head(res.url);
+  const resp = await fetch(res.url, {method: 'HEAD'});
   expect(resp.status).toEqual(200);
 });
 

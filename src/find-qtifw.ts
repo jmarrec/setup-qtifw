@@ -1,8 +1,6 @@
 import * as core from '@actions/core';
 import * as semver from 'semver';
-import axios, {AxiosResponse, AxiosError} from 'axios';
 import cheerio from 'cheerio';
-// import {AxiosResponse, AxiosError} from 'axios'
 
 import {
   PLATFORM,
@@ -29,14 +27,31 @@ export function getOnlineRepoOsFolder(platform: string, arch: string): string {
   throw `Unknown platform '${platform}'`;
 }
 
-async function httpGet(url: string): Promise<string> {
-  return axios
-    .get(url, {responseType: 'text'})
-    .then((response: AxiosResponse) => response.data)
-    .catch((error: AxiosError) => {
-      core.error(error);
-      throw `Failed request to '${url}'`;
-    });
+// GET a URL as text. download.qt.io occasionally drops a request, so retry
+// network errors and 5xx/429 responses a few times. Other 4xx fail right away.
+export async function httpGet(url: string, maxAttempts = 3): Promise<string> {
+  let lastError = '';
+  for (let attempt = 1; attempt <= maxAttempts; ++attempt) {
+    let retryable = true;
+    try {
+      const response = await fetch(url);
+      if (response.ok) {
+        return await response.text();
+      }
+      lastError = `HTTP ${response.status} ${response.statusText}`;
+      retryable = response.status >= 500 || response.status === 429;
+    } catch (error: any) {
+      lastError = error.cause?.message ?? error.message;
+    }
+    if (!retryable || attempt === maxAttempts) {
+      break;
+    }
+    core.warning(
+      `Request to '${url}' failed (${lastError}), retrying (${attempt}/${maxAttempts})`
+    );
+    await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
+  }
+  throw `Failed request to '${url}': ${lastError}`;
 }
 
 // Returns the 'tools_ifw_XYZ' folder names available for this OS folder
