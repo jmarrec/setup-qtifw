@@ -15,10 +15,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2022, macos-15-intel, macos-15, ubuntu-24.04-arm]
-        qtifw-version: ['4.x', '4.6.1', '4.7.0', '4.8'] # '4.0.1']
-        exclude:
-          - os: ubuntu-24.04-arm
-            qtifw-version: '4.6.1'  # Linux arm64 added at 4.7.0
+        # The online repository only has 4.7 and later. 4.x resolves to the latest (4.11: bin/ at the archive root),
+        # 4.7.0 is the oldest available, 4.8 has the older Tools/QtInstallerFramework/4.8/bin layout
+        qtifw-version: ['4.x', '4.7.0', '4.8', '4.10']
     steps:
       - uses: actions/checkout@v7
       - uses: ./
