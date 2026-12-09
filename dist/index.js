@@ -45446,10 +45446,28 @@ async function getIfwPackage(osFolder, folder) {
     }
     return pkg;
 }
+// Skip (with a warning) any folder we can't read, eg a new version being uploaded,
+// so that one broken folder doesn't make every version unavailable
+async function getIfwPackages(osFolder, folders, getPackage = getIfwPackage) {
+    const results = await Promise.allSettled(folders.map(async (folder) => getPackage(osFolder, folder)));
+    const packages = [];
+    results.forEach((result, i) => {
+        if (result.status === 'fulfilled') {
+            packages.push(result.value);
+        }
+        else {
+            warning(`Skipping '${folders[i]}': ${errorMessage(result.reason)}`);
+        }
+    });
+    if (packages.length === 0) {
+        throw `Could not read any QtIFW version for '${osFolder}'`;
+    }
+    return packages;
+}
 async function requestQtIndex(requestedVersion, platform = PLATFORM, arch = ARCH) {
     const osFolder = getOnlineRepoOsFolder(platform, arch);
     const folders = await listIfwFolders(osFolder);
-    const packages = await Promise.all(folders.map(async (folder) => getIfwPackage(osFolder, folder)));
+    const packages = await getIfwPackages(osFolder, folders);
     const versions = packages.map(p => p.version);
     const maxVersion = node_modules_semver.maxSatisfying(versions, requestedVersion);
     if (maxVersion == null) {

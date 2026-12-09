@@ -75,6 +75,32 @@ test('listIfwFolders', async () => {
   );
 });
 
+test('getIfwPackages skips folders that fail', async () => {
+  const fakeGetPackage = async (osFolder: string, folder: string) => {
+    if (folder === 'tools_ifw_412') {
+      throw `Failed request to '.../${folder}/Updates.xml': HTTP 404 Not Found`;
+    }
+    return findQtIFW.parseIfwPackage(
+      fs.readFileSync(path.join(FIXTURES, `Updates-${folder}.xml`), 'utf8'),
+      folder
+    ) as findQtIFW.IIfwPackage;
+  };
+  const packages = await findQtIFW.getIfwPackages(
+    'linux_x64',
+    ['tools_ifw_47', 'tools_ifw_411', 'tools_ifw_412'],
+    fakeGetPackage
+  );
+  expect(packages.map(p => p.folder)).toEqual([
+    'tools_ifw_47',
+    'tools_ifw_411'
+  ]);
+
+  // But fail if nothing could be read
+  await expect(
+    findQtIFW.getIfwPackages('linux_x64', ['tools_ifw_412'], fakeGetPackage)
+  ).rejects.toMatch(/Could not read any QtIFW version for 'linux_x64'/);
+});
+
 test('getIfwPackage', async () => {
   const pkg = await findQtIFW.getIfwPackage('linux_x64', 'tools_ifw_48');
   expect(pkg.name).toEqual('qt.tools.ifw.48');
