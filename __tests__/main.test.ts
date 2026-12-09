@@ -6,6 +6,8 @@ import * as httpm from '@actions/http-client';
 import * as core from '@actions/core';
 
 import * as path from 'path';
+import * as fs from 'fs';
+import * as os from 'os';
 import * as semver from 'semver';
 import axios from 'axios';
 
@@ -44,7 +46,6 @@ test('getIfwPackage', async () => {
   expect(pkg.version.version).toEqual('4.8.1');
   expect(pkg.fullVersion).toMatch(/^4\.8\.1-0-\d+$/);
   expect(pkg.archive).toEqual('ifw-linux-x64.7z');
-  expect(pkg.sha1).toMatch(/^[0-9a-f]{40}$/);
 });
 
 test('A Major is found', async () => {
@@ -162,6 +163,16 @@ test.each([
     expect(res.sha1).toMatch(/^[0-9a-f]{40}$/);
   }
 );
+
+test('getArchiveLinkForSpecificVersion SHA1 is the archive one', async () => {
+  const res = await findQtIFW.getArchiveLinkForSpecificVersion(
+    '4.8.1',
+    'linux',
+    'x64'
+  );
+  // Not the <SHA1> from Updates.xml, which is for the meta.7z
+  expect(res.sha1).toEqual('6f429872b86d4cd2dee329b978ee0208ed0af6c3');
+});
 
 test('getArchiveLinkForSpecificVersion URL actually exists', async () => {
   const res = await findQtIFW.getArchiveLinkForSpecificVersion(
@@ -335,3 +346,44 @@ test('Try a fast and a slow mirror with HEAD', async () => {
   }
 });
 */
+
+test('sha1sum', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qtifw-'));
+  try {
+    const tmpFile = path.join(root, 'hello.txt');
+    fs.writeFileSync(tmpFile, 'hello\n');
+    // echo hello | sha1sum
+    expect(await installQtIFW.sha1sum(tmpFile)).toEqual(
+      'f572d396fae9206628714fb2ce00f72e94f2258f'
+    );
+  } finally {
+    fs.rmSync(root, {recursive: true, force: true});
+  }
+});
+
+test.each([
+  ['bin'],
+  [path.join('Tools', 'QtInstallerFramework', '4.8', 'bin')]
+])('findBinDir finds %s', binSubDir => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qtifw-'));
+  try {
+    const binDir = path.join(root, binSubDir);
+    fs.mkdirSync(binDir, {recursive: true});
+    // A decoy 'bin' without binarycreator in it, which should be skipped
+    fs.mkdirSync(path.join(root, 'examples', 'bin'), {recursive: true});
+    const exe = process.platform === 'win32' ? '.exe' : '';
+    fs.writeFileSync(path.join(binDir, `binarycreator${exe}`), '');
+    expect(installQtIFW.findBinDir(root)).toEqual(binDir);
+  } finally {
+    fs.rmSync(root, {recursive: true, force: true});
+  }
+});
+
+test('findBinDir returns null when not found', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qtifw-'));
+  try {
+    expect(installQtIFW.findBinDir(root)).toBeNull();
+  } finally {
+    fs.rmSync(root, {recursive: true, force: true});
+  }
+});

@@ -1,9 +1,12 @@
 import * as installQtIFW from '../src/install-qtifw';
+import * as findQtIFW from '../src/find-qtifw';
 import {deleteFolderRecursive} from '../src/utils';
 
 import * as process from 'process';
 import * as cp from 'child_process';
 import * as path from 'path';
+import * as fs from 'fs';
+import * as os from 'os';
 
 // shows how the runner will run a javascript action with env / stdout protocol
 test('integration test', async () => {
@@ -24,3 +27,35 @@ test('integration test', async () => {
   };
   console.log(cp.execFileSync(np, [ip], options).toString());
 });
+
+test('installQtIFW downloads, verifies and extracts the archive', async () => {
+  const workingDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'qtifw-'));
+  process.env['QT_IFW_WORKING_DIR'] = workingDirectory;
+  try {
+    const archive = await findQtIFW.getArchiveLinkForSpecificVersion('4.8.1');
+    await installQtIFW.installQtIFW(archive);
+
+    // 4.8 layout is install/Tools/QtInstallerFramework/4.8/bin
+    const binDir = installQtIFW.findBinDir(
+      path.join(workingDirectory, 'install')
+    ) as string;
+    expect(binDir).toEqual(
+      path.join(
+        workingDirectory,
+        'install',
+        'Tools',
+        'QtInstallerFramework',
+        '4.8',
+        'bin'
+      )
+    );
+    const exe = process.platform === 'win32' ? '.exe' : '';
+    for (const tool of ['binarycreator', 'installerbase', 'repogen']) {
+      expect(fs.existsSync(path.join(binDir, `${tool}${exe}`))).toBe(true);
+    }
+    expect(process.env['PATH']?.split(path.delimiter)).toContain(binDir);
+  } finally {
+    delete process.env['QT_IFW_WORKING_DIR'];
+    deleteFolderRecursive(workingDirectory);
+  }
+}, 300000);

@@ -62,7 +62,6 @@ export interface IIfwPackage {
   fullVersion: string; // eg '4.11.1-0-202612021339'
   version: semver.SemVer; // eg 4.11.1
   archive: string; // eg 'ifw-linux-x64.7z'
-  sha1: string; // SHA1 of the archive
 }
 
 export async function getIfwPackage(
@@ -76,12 +75,11 @@ export async function getIfwPackage(
   const name = pkg.children('Name').text().trim();
   const fullVersion = pkg.children('Version').text().trim();
   const archive = pkg.children('DownloadableArchives').text().trim();
-  const sha1 = pkg.children('SHA1').text().trim();
   const version = semver.coerce(fullVersion);
   if (!name || !fullVersion || !archive || version == null) {
     throw `Could not parse package info from '${updatesUrl}'`;
   }
-  return {folder, name, fullVersion, version, archive, sha1};
+  return {folder, name, fullVersion, version, archive};
 }
 
 export async function requestQtIndex(
@@ -108,7 +106,7 @@ export async function requestQtIndex(
 export interface IIfwArchive {
   version: string; // eg '4.11.1'
   url: string; // full URL to the .7z archive
-  sha1: string; // SHA1 of the archive, from Updates.xml
+  sha1: string; // SHA1 of the archive, from the '<archive>.sha1' file next to it
 }
 
 // The folder for a given version is tools_ifw_<MAJOR><MINOR>, eg 4.11.1 => tools_ifw_411
@@ -138,7 +136,12 @@ export async function getArchiveLinkForSpecificVersion(
   // eg: .../linux_x64/ifw/tools_ifw_411/qt.tools.ifw.411/4.11.1-0-202612021339ifw-linux-x64.7z
   const archiveUrl = `${ONLINE_REPO_URL}${osFolder}/ifw/${folder}/${pkg.name}/${pkg.fullVersion}${pkg.archive}`;
   core.info(`Archive link: ${archiveUrl}`);
-  return {version: pkg.version.version, url: archiveUrl, sha1: pkg.sha1};
+  // Note: the <SHA1> in Updates.xml is the one of the meta.7z, not the archive
+  const sha1 = (await httpGet(`${archiveUrl}.sha1`)).trim().split(/\s+/)[0];
+  if (!/^[0-9a-f]{40}$/.test(sha1)) {
+    throw `Invalid SHA1 '${sha1}' from '${archiveUrl}.sha1'`;
+  }
+  return {version: pkg.version.version, url: archiveUrl, sha1};
 }
 
 interface IMirror {

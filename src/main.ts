@@ -19,15 +19,13 @@ async function run(): Promise<void> {
       PLATFORM,
       ARCH
     );
-    const installerLink = archive.url;
-
-    core.info(`QtIFW Link: ${installerLink}`);
+    core.info(`QtIFW Link: ${archive.url}`);
 
     core.info('System deps');
     await installQtIFW.installRequiredSystemDeps();
 
     core.info('Launching install');
-    await installQtIFW.installQtIFW(installerLink);
+    await installQtIFW.installQtIFW(archive);
   } catch (err: any) {
     core.setFailed(err.message);
   }
