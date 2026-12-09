@@ -23,7 +23,7 @@ export function getOnlineRepoOsFolder(platform: string, arch: string): string {
   } else if (platform === PLATFORM_WINDOWS) {
     return arch === 'arm64' ? 'windows_arm64' : 'windows_x86';
   } else if (platform === PLATFORM_DARWIN) {
-    // Only mac_x64 exists (4.11+ ships a universal binary there; older versions run via Rosetta)
+    // Only mac_x64 exists, with x86_64 binaries (even 4.11's 'ifw-mac-universal.7z'): they run via Rosetta on Apple Silicon
     return 'mac_x64';
   }
   throw `Unknown platform '${platform}'`;
