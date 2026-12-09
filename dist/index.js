@@ -45323,8 +45323,6 @@ function isNode(obj) {
 const load = getLoad(getParse(parseDocument), lib_esm);
 //# sourceMappingURL=slim.js.map
 ;// CONCATENATED MODULE: ./lib/utils.js
-
-
 const utils_IS_WINDOWS = process.platform === 'win32';
 const IS_DARWIN = process.platform === 'darwin';
 const IS_LINUX = process.platform === 'linux';
@@ -45336,23 +45334,6 @@ const ARCH = process.arch;
 // We throw both Error objects and plain strings: get a message out of either
 function errorMessage(error) {
     return error instanceof Error ? error.message : String(error);
-}
-function deleteFolderRecursive(directoryPath) {
-    if (fs.existsSync(directoryPath)) {
-        // core.info(`Wipping directory ${directoryPath}`);
-        fs.readdirSync(directoryPath).forEach(file => {
-            const curPath = path.join(directoryPath, file);
-            if (fs.lstatSync(curPath).isDirectory()) {
-                // recurse
-                deleteFolderRecursive(curPath);
-            }
-            else {
-                // delete file
-                fs.unlinkSync(curPath);
-            }
-        });
-        fs.rmdirSync(directoryPath);
-    }
 }
 
 ;// CONCATENATED MODULE: ./lib/find-qtifw.js
@@ -45392,6 +45373,8 @@ async function httpGet(url, maxAttempts = 3, timeoutMs = 30000) {
                 return await response.text();
             }
             lastError = `HTTP ${response.status} ${response.statusText}`;
+            // Release the connection: an unread body keeps it open until garbage collected
+            await response.body?.cancel();
             retryable = response.status >= 500 || response.status === 429;
         }
         catch (error) {
@@ -45402,7 +45385,7 @@ async function httpGet(url, maxAttempts = 3, timeoutMs = 30000) {
         if (!retryable || attempt === maxAttempts) {
             break;
         }
-        warning(`Request to '${url}' failed (${lastError}), retrying (${attempt}/${maxAttempts})`);
+        warning(`Request to '${url}' failed (${lastError}), attempt ${attempt} of ${maxAttempts}, retrying`);
         await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
     }
     throw `Failed request to '${url}': ${lastError}`;

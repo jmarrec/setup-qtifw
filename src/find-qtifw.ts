@@ -47,6 +47,8 @@ export async function httpGet(
         return await response.text();
       }
       lastError = `HTTP ${response.status} ${response.statusText}`;
+      // Release the connection: an unread body keeps it open until garbage collected
+      await response.body?.cancel();
       retryable = response.status >= 500 || response.status === 429;
     } catch (error) {
       // fetch throws 'fetch failed', with the actual reason (eg ECONNREFUSED) in its cause
@@ -57,7 +59,7 @@ export async function httpGet(
       break;
     }
     core.warning(
-      `Request to '${url}' failed (${lastError}), retrying (${attempt}/${maxAttempts})`
+      `Request to '${url}' failed (${lastError}), attempt ${attempt} of ${maxAttempts}, retrying`
     );
     await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
   }

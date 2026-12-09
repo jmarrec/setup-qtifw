@@ -1,7 +1,6 @@
 import {expect, test} from 'vitest';
 import * as installQtIFW from '../src/install-qtifw.js';
 import * as findQtIFW from '../src/find-qtifw.js';
-import {deleteFolderRecursive} from '../src/utils.js';
 
 import * as process from 'process';
 import * as cp from 'child_process';
@@ -49,7 +48,7 @@ test('dist/index.js installs QtIFW end to end', () => {
     const exe = process.platform === 'win32' ? '.exe' : '';
     expect(fs.existsSync(path.join(binDir, `binarycreator${exe}`))).toBe(true);
   } finally {
-    deleteFolderRecursive(workingDirectory);
+    fs.rmSync(workingDirectory, {recursive: true, force: true});
   }
 }, 300000);
 
@@ -62,7 +61,7 @@ test('dist/index.js fails with a message for an unavailable version', () => {
       /::error::Invalid version given: available versions for '\w+' are: 4\./
     );
   } finally {
-    deleteFolderRecursive(workingDirectory);
+    fs.rmSync(workingDirectory, {recursive: true, force: true});
   }
 }, 60000);
 
@@ -87,6 +86,6 @@ test('installQtIFW downloads, verifies and extracts the archive', async () => {
     expect(process.env['PATH']?.split(path.delimiter)).toContain(binDir);
   } finally {
     delete process.env['QT_IFW_WORKING_DIR'];
-    deleteFolderRecursive(workingDirectory);
+    fs.rmSync(workingDirectory, {recursive: true, force: true});
   }
 }, 300000);

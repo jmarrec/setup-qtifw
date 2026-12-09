@@ -7,6 +7,7 @@ import * as path from 'path';
 import {fileURLToPath} from 'url';
 import * as fs from 'fs';
 import * as os from 'os';
+import * as http from 'http';
 import * as net from 'net';
 import * as semver from 'semver';
 
@@ -159,13 +160,44 @@ it('should test async errors', async () => {
     );
 });
 
-test('httpGet fails right away on a 404', async () => {
-  const start = Date.now();
-  await expect(
-    findQtIFW.httpGet(`${findQtIFW.ONLINE_REPO_URL}does_not_exist/`)
-  ).rejects.toMatch(/Failed request to .*: HTTP 404/);
-  // No retry delays for a 404
-  expect(Date.now() - start).toBeLessThan(1000);
+test('httpGet does not retry on a 404', async () => {
+  let requests = 0;
+  const server = http.createServer((req, res) => {
+    requests++;
+    res.writeHead(404).end('not here');
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as net.AddressInfo).port;
+  try {
+    await expect(
+      findQtIFW.httpGet(`http://127.0.0.1:${port}/`)
+    ).rejects.toMatch(/Failed request to .*: HTTP 404/);
+    expect(requests).toEqual(1);
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('httpGet retries on a 503', async () => {
+  let requests = 0;
+  const server = http.createServer((req, res) => {
+    requests++;
+    if (requests === 1) {
+      res.writeHead(503).end('busy');
+    } else {
+      res.writeHead(200).end('ok');
+    }
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as net.AddressInfo).port;
+  try {
+    expect(await findQtIFW.httpGet(`http://127.0.0.1:${port}/`)).toEqual('ok');
+    expect(requests).toEqual(2);
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
 });
 
 test('httpGet retries then fails on network errors', async () => {

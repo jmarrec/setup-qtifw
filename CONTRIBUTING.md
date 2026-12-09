@@ -4,7 +4,7 @@ How to build, test, and release this action.
 
 ## Prerequisites
 
-- Node.js (22+ works for building; the action itself runs with `node24` on GitHub, see `action.yml`)
+- Node.js 24+ (the action runs with `node24` on GitHub, see `action.yml`; CI builds with Node 24)
 - npm
 
 ## Layout
