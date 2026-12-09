@@ -42,175 +42,124 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.getMirrorLinkForSpecificLink = exports.getInstallerLinkForSpecificVersion = exports.getInstallerExtension = exports.requestQtIndex = exports.ROOT_QTIFW_URL = void 0;
+exports.getArchiveLinkForSpecificVersion = exports.getIfwFolderForVersion = exports.requestQtIndex = exports.getIfwPackage = exports.listIfwFolders = exports.getOnlineRepoOsFolder = exports.ONLINE_REPO_URL = void 0;
 const core = __importStar(__nccwpck_require__(2186));
-const url = __importStar(__nccwpck_require__(7310));
 const semver = __importStar(__nccwpck_require__(1383));
 const axios_1 = __importDefault(__nccwpck_require__(8757));
 const cheerio_1 = __importDefault(__nccwpck_require__(4612));
 // import {AxiosResponse, AxiosError} from 'axios'
 const utils_1 = __nccwpck_require__(918);
-exports.ROOT_QTIFW_URL = 'https://download.qt.io/official_releases/qt-installer-framework/';
-function requestQtIndex(requestedVersion) {
+// The prebuilt QtIFW binaries live in the online repository used by the Qt
+// Online Installer: <ROOT>/<os>/ifw/tools_ifw_<MAJMIN>/Updates.xml
+exports.ONLINE_REPO_URL = 'https://download.qt.io/online/qtsdkrepository/';
+// Map node's process.platform/process.arch to the online repository OS folder
+function getOnlineRepoOsFolder(platform, arch) {
+    if (platform === utils_1.PLATFORM_LINUX) {
+        return arch === 'arm64' ? 'linux_arm64' : 'linux_x64';
+    }
+    else if (platform === utils_1.PLATFORM_WINDOWS) {
+        return arch === 'arm64' ? 'windows_arm64' : 'windows_x86';
+    }
+    else if (platform === utils_1.PLATFORM_DARWIN) {
+        // Only mac_x64 exists (4.11+ ships a universal binary there; older versions run via Rosetta)
+        return 'mac_x64';
+    }
+    throw `Unknown platform '${platform}'`;
+}
+exports.getOnlineRepoOsFolder = getOnlineRepoOsFolder;
+function httpGet(url) {
     return __awaiter(this, void 0, void 0, function* () {
-        const resp = yield axios_1.default
-            .get(exports.ROOT_QTIFW_URL)
-            .then((response) => {
-            return response.data;
-        })
+        return axios_1.default
+            .get(url, { responseType: 'text' })
+            .then((response) => response.data)
             .catch((error) => {
-            // handle error
             core.error(error);
-            throw `Failed request to '${exports.ROOT_QTIFW_URL}'`;
+            throw `Failed request to '${url}'`;
         });
-        const versions = parseQtIndex(resp);
+    });
+}
+// Returns the 'tools_ifw_XYZ' folder names available for this OS folder
+function listIfwFolders(osFolder) {
+    return __awaiter(this, void 0, void 0, function* () {
+        const indexUrl = `${exports.ONLINE_REPO_URL}${osFolder}/ifw/`;
+        const html = yield httpGet(indexUrl);
+        const $ = cheerio_1.default.load(html);
+        const folders = [];
+        $('table tbody tr td a').each((i, elem) => {
+            const href = $(elem).attr('href');
+            const m = href === null || href === void 0 ? void 0 : href.match(/^(tools_ifw_\d+)\/$/);
+            if (m) {
+                folders.push(m[1]);
+            }
+        });
+        return folders;
+    });
+}
+exports.listIfwFolders = listIfwFolders;
+function getIfwPackage(osFolder, folder) {
+    return __awaiter(this, void 0, void 0, function* () {
+        const updatesUrl = `${exports.ONLINE_REPO_URL}${osFolder}/ifw/${folder}/Updates.xml`;
+        const xml = yield httpGet(updatesUrl);
+        const $ = cheerio_1.default.load(xml, { xmlMode: true });
+        const pkg = $('Updates > PackageUpdate').first();
+        const name = pkg.children('Name').text().trim();
+        const fullVersion = pkg.children('Version').text().trim();
+        const archive = pkg.children('DownloadableArchives').text().trim();
+        const version = semver.coerce(fullVersion);
+        if (!name || !fullVersion || !archive || version == null) {
+            throw `Could not parse package info from '${updatesUrl}'`;
+        }
+        return { folder, name, fullVersion, version, archive };
+    });
+}
+exports.getIfwPackage = getIfwPackage;
+function requestQtIndex(requestedVersion, platform = utils_1.PLATFORM, arch = utils_1.ARCH) {
+    return __awaiter(this, void 0, void 0, function* () {
+        const osFolder = getOnlineRepoOsFolder(platform, arch);
+        const folders = yield listIfwFolders(osFolder);
+        const packages = yield Promise.all(folders.map((folder) => __awaiter(this, void 0, void 0, function* () { return getIfwPackage(osFolder, folder); })));
+        const versions = packages.map(p => p.version);
         const maxVersion = semver.maxSatisfying(versions, requestedVersion);
         if (maxVersion == null) {
-            throw new Error(`Invalid version given: available versions are: ${versions}`);
+            throw new Error(`Invalid version given: available versions for '${osFolder}' are: ${versions}`);
         }
         return maxVersion.version;
     });
 }
 exports.requestQtIndex = requestQtIndex;
-function parseQtIndex(html) {
-    const $ = cheerio_1.default.load(html); // Load the HTML string into cheerio
-    const versionTable = $('table tbody tr td a'); // Parse the HTML and extract just the links in the table rows
-    const versions = [];
-    versionTable.each((i, elem) => {
-        const thisText = $(elem).text();
-        const v = semver.coerce(thisText);
-        if (v != null) {
-            versions.push(v);
-        }
-    });
-    // core.debug(`QtIFW Index Versions: ${versions}`)
-    return versions;
+// The folder for a given version is tools_ifw_<MAJOR><MINOR>, eg 4.11.1 => tools_ifw_411
+function getIfwFolderForVersion(version) {
+    const v = semver.parse(version);
+    if (v == null) {
+        throw `Invalid version '${version}'`;
+    }
+    return `tools_ifw_${v.major}${v.minor}`;
 }
-function getInstallerExtension(platform) {
-    let ext = '';
-    if (platform === utils_1.PLATFORM_WINDOWS) {
-        ext = 'exe';
-    }
-    else if (platform === utils_1.PLATFORM_DARWIN) {
-        ext = 'dmg';
-    }
-    else if (platform === utils_1.PLATFORM_LINUX) {
-        ext = 'run';
-    }
-    else {
-        throw `Unknown platform '${platform}'`;
-    }
-    return ext;
-}
-exports.getInstallerExtension = getInstallerExtension;
-function getInstallerLinkForSpecificVersion(requestedVersion, installerExtension, arch) {
+exports.getIfwFolderForVersion = getIfwFolderForVersion;
+function getArchiveLinkForSpecificVersion(requestedVersion, platform = utils_1.PLATFORM, arch = utils_1.ARCH) {
     return __awaiter(this, void 0, void 0, function* () {
-        const qtPageUrl = `${url.resolve(exports.ROOT_QTIFW_URL, requestedVersion)}/`;
-        core.debug(`Trying to parse ${qtPageUrl}`);
-        let installerLink = '';
-        const linux_has_arm64 = semver.gte(requestedVersion, '4.7.0');
-        const windows_has_arm64 = semver.gte(requestedVersion, '4.8.1');
-        yield axios_1.default
-            .get(qtPageUrl)
-            .then((response) => {
-            const $ = cheerio_1.default.load(response.data); // Load the HTML string into cheerio
-            const versionTable = $('table tbody tr td a'); // Parse the HTML and extract just the links in the table rows
-            versionTable.each((i, elem) => {
-                const thisLink = $(elem).attr('href');
-                if (thisLink &&
-                    thisLink.endsWith(installerExtension) &&
-                    (installerExtension != 'run' ||
-                        !linux_has_arm64 ||
-                        thisLink.includes(arch)) &&
-                    (installerExtension != 'exe' ||
-                        !windows_has_arm64 ||
-                        thisLink.includes(arch))) {
-                    installerLink = url.resolve(qtPageUrl, thisLink);
-                }
-            });
-        })
-            .catch((error) => {
-            // handle error
-            core.error(error);
-            throw `Failed request to '${qtPageUrl}'`;
-        });
-        if (installerLink == null) {
-            throw `Couldn't locate specific installer for version '${requestedVersion}' and extension '${installerExtension}'`;
+        const osFolder = getOnlineRepoOsFolder(platform, arch);
+        const folder = getIfwFolderForVersion(requestedVersion);
+        const availableFolders = yield listIfwFolders(osFolder);
+        if (!availableFolders.includes(folder)) {
+            throw `QtIFW ${requestedVersion} is not available for '${osFolder}' (available: ${availableFolders})`;
         }
-        core.info(`Original installerLink=${installerLink}`);
-        return installerLink;
+        const pkg = yield getIfwPackage(osFolder, folder);
+        if (pkg.version.version !== requestedVersion) {
+            throw `Requested version '${requestedVersion}' but '${osFolder}/ifw/${folder}' contains '${pkg.version.version}'`;
+        }
+        // eg: .../linux_x64/ifw/tools_ifw_411/qt.tools.ifw.411/4.11.1-0-202612021339ifw-linux-x64.7z
+        const archiveUrl = `${exports.ONLINE_REPO_URL}${osFolder}/ifw/${folder}/${pkg.name}/${pkg.fullVersion}${pkg.archive}`;
+        core.info(`Archive link: ${archiveUrl}`);
+        // Note: the <SHA1> in Updates.xml is the one of the meta.7z, not the archive
+        const sha1 = (yield httpGet(`${archiveUrl}.sha1`)).trim().split(/\s+/)[0];
+        if (!/^[0-9a-f]{40}$/.test(sha1)) {
+            throw `Invalid SHA1 '${sha1}' from '${archiveUrl}.sha1'`;
+        }
+        return { version: pkg.version.version, url: archiveUrl, sha1 };
     });
 }
-exports.getInstallerLinkForSpecificVersion = getInstallerLinkForSpecificVersion;
-function filterOutUrl(url, alreadyTriedUrls) {
-    if (alreadyTriedUrls === undefined) {
-        return false;
-    }
-    let isUrlBlackListed = false;
-    alreadyTriedUrls.forEach(blacklisted => {
-        core.debug(`url=${url}, blacklisted=${blacklisted}`);
-        if (url.toLowerCase().includes(blacklisted.toLowerCase())) {
-            isUrlBlackListed = true;
-            return;
-        }
-    });
-    return isUrlBlackListed;
-}
-function isUrlBlackListed(url) {
-    const blacklisteds = [
-        'mirrors.ocf.berkeley.edu',
-        'mirrors.ustc.edu.cn',
-        'mirrors.tuna.tsinghua.edu.cn',
-        'mirrors.geekpie.club'
-    ];
-    return filterOutUrl(url, blacklisteds);
-}
-function getMirrorLinkForSpecificLink(originalUrl, alreadyTriedUrls) {
-    return __awaiter(this, void 0, void 0, function* () {
-        const metaUrl = `${originalUrl}.meta4`;
-        core.debug(`Trying to parse Meta4 file at ${metaUrl}`);
-        let mirrors = [];
-        yield axios_1.default
-            .get(metaUrl)
-            .then((response) => {
-            const $ = cheerio_1.default.load(response.data, {
-                normalizeWhitespace: true,
-                xmlMode: true
-            }); // Load the HTML string into cheerio
-            // const mirorrurls = $('urn\\:ietf\\:params\\:xml\\:ns\\:metalink\\:url[@priority]');
-            const mirorrurls = $('*url');
-            mirorrurls.each((i, elem) => {
-                const thisLink = $(elem).text();
-                const thisPriority = $(elem).attr('priority');
-                if (thisLink && thisPriority) {
-                    core.debug(`${thisPriority}, ${thisLink}`);
-                    if (isUrlBlackListed(thisLink)) {
-                        core.debug(`${thisLink} is blacklisted`);
-                    }
-                    else if (filterOutUrl(thisLink, alreadyTriedUrls)) {
-                        core.debug(`${thisLink} was already tried`);
-                    }
-                    else {
-                        mirrors.push({
-                            priority: +thisPriority,
-                            url: thisLink
-                        });
-                    }
-                }
-            });
-        })
-            .catch((error) => {
-            // handle error
-            core.error(error);
-            throw `Failed request to '${metaUrl}'`;
-        });
-        if (mirrors.length == 0) {
-            throw `Couldn't locate a single mirror on '${metaUrl}'`;
-        }
-        return mirrors.sort((a, b) => a.priority - b.priority)[0].url;
-    });
-}
-exports.getMirrorLinkForSpecificLink = getMirrorLinkForSpecificLink;
+exports.getArchiveLinkForSpecificVersion = getArchiveLinkForSpecificVersion;
 
 
 /***/ }),
@@ -256,13 +205,14 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.installRequiredSystemDeps = exports.installQtIFW = exports.getWorkingQtIFWWorkingDirectory = void 0;
+exports.installRequiredSystemDeps = exports.installQtIFW = exports.findBinDir = exports.sha1sum = exports.getWorkingQtIFWWorkingDirectory = void 0;
 const fs_1 = __importDefault(__nccwpck_require__(7147));
 const path = __importStar(__nccwpck_require__(1017));
+const crypto = __importStar(__nccwpck_require__(6113));
 const core = __importStar(__nccwpck_require__(2186));
 const tc = __importStar(__nccwpck_require__(7784));
 const exec = __importStar(__nccwpck_require__(1514));
-const find_qtifw_1 = __nccwpck_require__(2765);
+const io = __importStar(__nccwpck_require__(7436));
 const uuid_1 = __nccwpck_require__(5840);
 const utils_1 = __nccwpck_require__(918);
 function getWorkingQtIFWWorkingDirectory() {
@@ -281,127 +231,111 @@ function getWorkingQtIFWWorkingDirectory() {
     return qtIFWPathDestDir;
 }
 exports.getWorkingQtIFWWorkingDirectory = getWorkingQtIFWWorkingDirectory;
-function installQtIFW(downloadUrl) {
+function sha1sum(filePath) {
     return __awaiter(this, void 0, void 0, function* () {
-        core.info(`Download from "${downloadUrl}"`);
-        const qtIFWPathDestDir = getWorkingQtIFWWorkingDirectory();
-        const qtIFWPathDest = path.join(qtIFWPathDestDir, path.basename(downloadUrl));
-        let qtIFWPath = '';
-        if (fs_1.default.existsSync(qtIFWPathDest)) {
-            core.info(`File already exists at ${qtIFWPathDest}`);
-            qtIFWPath = qtIFWPathDest;
-        }
-        else {
-            try {
-                qtIFWPath = yield tc.downloadTool(downloadUrl, qtIFWPathDest);
-            }
-            catch (error) {
-                core.warning(`Initial download failed '${downloadUrl}' with error: ${error.message}`);
-                downloadUrl = yield (0, find_qtifw_1.getMirrorLinkForSpecificLink)(downloadUrl);
-                core.info(`Selected mirror '${downloadUrl}'`);
-                qtIFWPath = yield tc.downloadTool(downloadUrl, qtIFWPathDest);
-            }
-            core.info(`Downloaded installer at "${qtIFWPath}"`);
-        }
-        core.debug(`qtIFWPathDest=${qtIFWPathDest}`);
-        core.info(`Execute installer at ${qtIFWPath}`);
-        try {
-            yield runInstallQtIFW(qtIFWPath);
-        }
-        catch (error) {
-            core.error(`ERROR: ${error.message}`);
-        }
+        return new Promise((resolve, reject) => {
+            const hash = crypto.createHash('sha1');
+            fs_1.default.createReadStream(filePath)
+                .on('error', reject)
+                .on('data', chunk => hash.update(chunk))
+                .on('end', () => resolve(hash.digest('hex')));
+        });
     });
 }
-exports.installQtIFW = installQtIFW;
-function runInstallQtIFW(qtIFWPath) {
+exports.sha1sum = sha1sum;
+function downloadArchive(archive, destPath) {
     return __awaiter(this, void 0, void 0, function* () {
-        const workingDirectory = path.dirname(qtIFWPath);
-        let exeName = path.basename(qtIFWPath);
-        core.info(`qtIFWPath=${qtIFWPath}, workingDirectory=${workingDirectory}, exeName=${exeName}`);
-        const scriptName = 'install_script_qtifw.qs';
-        const options = {
-            cwd: workingDirectory,
-            silent: true,
-            listeners: {
-                stdout: (data) => {
-                    core.info(data.toString().trim());
-                },
-                stderr: (data) => {
-                    core.error(data.toString().trim());
-                }
-            }
-        };
-        yield exec.exec('bash', ['-noprofile', '--norc', '-eo', 'pipefail', '-c', 'ls -la'], options);
-        // TODO: remove? Since 4.0.0, you can use the CLI feature rather than the
-        // install script
-        // const qsPath = path.join(workingDirectory, scriptName);
-        // fs.writeFileSync(qsPath, QT_IFW_INSTALL_SCRIPT_QS);
-        let platformOpts = '';
-        if (utils_1.IS_DARWIN) {
-            // This is very annoying... but we need to mount the DMG first...
-            // hdiutil attach -mountpoint ./qtifw_installer QtInstallerFramework-mac-x64.dmg
-            // sudo ./qtifw_installer/QtInstallerFramework-mac-x64.app/Contents/MacOS/QtInstallerFramework-mac-x64 --verbose --script ./ci/install_script_qtifw.qs
-            yield exec.exec('bash', [
-                '-noprofile',
-                '--norc',
-                '-eo',
-                'pipefail',
-                '-c',
-                `hdiutil attach -mountpoint ./qtifw_installer "${qtIFWPath}"`
-            ], options);
-            core.debug('ls ./qtifw_installer/');
-            yield exec.exec('bash', ['-c', 'ls ./qtifw_installer/'], options);
-            core.debug(`ls ./qtifw_installer/${exeName.replace('.dmg', '.app')}/Contents/MacOS/${exeName.replace('.dmg', '')}/`);
-            yield exec.exec('bash', [
-                '-c',
-                `ls ./qtifw_installer/${exeName.replace('.dmg', '.app')}/Contents/MacOS/`
-            ], options);
-            qtIFWPath = path.join(workingDirectory, `qtifw_installer/${exeName.replace('.dmg', '.app')}/Contents/MacOS/`);
-            exeName = `qtifw_installer/${exeName.replace('.dmg', '.app')}/Contents/MacOS/${exeName.replace('.dmg', '')}`;
-            // Not supported on macOS: platformOpts = '--platform minimal';
+        if (fs_1.default.existsSync(destPath) && (yield sha1sum(destPath)) === archive.sha1) {
+            core.info(`Archive already exists at ${destPath}`);
+            return destPath;
         }
-        else if (utils_1.IS_LINUX) {
-            // Chmod +x the .run file
-            core.info('Chmod +x');
-            fs_1.default.chmodSync(qtIFWPath, '0755');
-        }
-        core.debug('Will try to run the installer now');
-        const installDir = path.join(workingDirectory, 'install');
+        let archivePath;
         try {
-            core.debug(`${qtIFWPath} --accept-licenses --default-answer --confirm-command --root ${installDir} install`);
-            const return_code = yield exec.exec('bash', [
-                '-noprofile',
-                '--norc',
-                '-eo',
-                'pipefail',
-                '-c',
-                `./${exeName} --accept-licenses --default-answer --confirm-command --root $(pwd)/install install`
-            ], options);
-            if (return_code != 0) {
-                throw 'Something went wrong during the installation';
-            }
+            archivePath = yield tc.downloadTool(archive.url, destPath);
         }
         catch (error) {
-            throw `Something went wrong during the installation: ${error.message}`;
+            // download.qt.io redirects to a mirror, try once more in case we got a bad one
+            core.warning(`Initial download failed '${archive.url}' with error: ${error.message}. Retrying once.`);
+            if (fs_1.default.existsSync(destPath)) {
+                fs_1.default.unlinkSync(destPath);
+            }
+            archivePath = yield tc.downloadTool(archive.url, destPath);
         }
-        if (utils_1.IS_DARWIN) {
-            // Unmount
-            yield exec.exec('bash', [
-                '-noprofile',
-                '--norc',
-                '-eo',
-                'pipefail',
-                '-c',
-                'hdiutil detach ./qtifw_installer -force'
-            ], options);
+        core.info(`Downloaded archive at "${archivePath}"`);
+        const actualSha1 = yield sha1sum(archivePath);
+        if (actualSha1 !== archive.sha1) {
+            throw new Error(`SHA1 mismatch for '${archivePath}': expected ${archive.sha1}, got ${actualSha1}`);
         }
-        const binDir = path.join(installDir, 'bin');
+        core.info(`SHA1 verified: ${actualSha1}`);
+        return archivePath;
+    });
+}
+function extractArchive(archivePath, destDir) {
+    return __awaiter(this, void 0, void 0, function* () {
+        if (utils_1.IS_WINDOWS) {
+            // Uses the 7zdec.exe bundled with @actions/tool-cache
+            return tc.extract7z(archivePath, destDir);
+        }
+        // tc.extract7z is Windows-only, so use a system 7z on Linux and macOS
+        let sevenZip = '';
+        for (const candidate of ['7z', '7zz', '7za']) {
+            sevenZip = yield io.which(candidate, false);
+            if (sevenZip) {
+                break;
+            }
+        }
+        if (!sevenZip) {
+            throw new Error('Could not find a 7z executable (7z, 7zz or 7za) on the PATH, it is required to extract QtIFW');
+        }
+        fs_1.default.mkdirSync(destDir, { recursive: true });
+        yield exec.exec(sevenZip, ['x', '-y', `-o${destDir}`, archivePath], {
+            silent: !core.isDebug()
+        });
+        return destDir;
+    });
+}
+// The archive layout varies between versions: 4.11 has 'bin/' at the root,
+// older ones (eg 4.8) have 'Tools/QtInstallerFramework/4.8/bin/'.
+// Look for the 'bin' directory that contains binarycreator.
+function findBinDir(rootDir, maxDepth = 4) {
+    const exe = utils_1.IS_WINDOWS ? 'binarycreator.exe' : 'binarycreator';
+    let dirs = [rootDir];
+    for (let depth = 0; depth <= maxDepth && dirs.length > 0; ++depth) {
+        const next = [];
+        for (const dir of dirs) {
+            if (path.basename(dir) === 'bin' && fs_1.default.existsSync(path.join(dir, exe))) {
+                return dir;
+            }
+            for (const entry of fs_1.default.readdirSync(dir, { withFileTypes: true })) {
+                if (entry.isDirectory()) {
+                    next.push(path.join(dir, entry.name));
+                }
+            }
+        }
+        dirs = next;
+    }
+    return null;
+}
+exports.findBinDir = findBinDir;
+function installQtIFW(archive) {
+    return __awaiter(this, void 0, void 0, function* () {
+        core.info(`Download from "${archive.url}"`);
+        const workingDir = getWorkingQtIFWWorkingDirectory();
+        fs_1.default.mkdirSync(workingDir, { recursive: true });
+        const archivePath = yield downloadArchive(archive, path.join(workingDir, path.basename(archive.url)));
+        const installDir = path.join(workingDir, 'install');
+        core.info(`Extracting to ${installDir}`);
+        yield extractArchive(archivePath, installDir);
+        const binDir = findBinDir(installDir);
+        if (binDir == null) {
+            throw new Error(`Extraction failed: could not find 'bin/binarycreator' under '${installDir}'`);
+        }
         core.info(`Adding '${binDir}' to PATH`);
         core.setOutput('qtifw-bin-dir', binDir);
         core.addPath(binDir);
     });
 }
+exports.installQtIFW = installQtIFW;
 function installRequiredSystemDeps() {
     return __awaiter(this, void 0, void 0, function* () {
         if (process.env['GITHUB_ACTIONS']) {
@@ -508,14 +442,12 @@ function run() {
             const qtIfwVersion = yield findQtIFW.requestQtIndex(version);
             core.setOutput('qtifw-version', qtIfwVersion);
             core.info(`QtIFW Version Selected: ${qtIfwVersion}`);
-            const installerExtension = findQtIFW.getInstallerExtension(utils_1.PLATFORM);
-            core.debug(`Will look for ${qtIfwVersion} with extension '${installerExtension}'`);
-            const installerLink = yield findQtIFW.getInstallerLinkForSpecificVersion(qtIfwVersion, installerExtension, utils_1.ARCH);
-            core.info(`QtIFW Link: ${installerLink}`);
+            const archive = yield findQtIFW.getArchiveLinkForSpecificVersion(qtIfwVersion, utils_1.PLATFORM, utils_1.ARCH);
+            core.info(`QtIFW Link: ${archive.url}`);
             core.info('System deps');
             yield installQtIFW.installRequiredSystemDeps();
             core.info('Launching install');
-            yield installQtIFW.installQtIFW(installerLink);
+            yield installQtIFW.installQtIFW(archive);
         }
         catch (err) {
             core.setFailed(err.message);
@@ -559,7 +491,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.QT_IFW_INSTALL_SCRIPT_QS = exports.deleteFolderRecursive = exports.ARCH = exports.PLATFORM = exports.PLATFORM_LINUX = exports.PLATFORM_DARWIN = exports.PLATFORM_WINDOWS = exports.IS_LINUX = exports.IS_DARWIN = exports.IS_WINDOWS = void 0;
+exports.deleteFolderRecursive = exports.ARCH = exports.PLATFORM = exports.PLATFORM_LINUX = exports.PLATFORM_DARWIN = exports.PLATFORM_WINDOWS = exports.IS_LINUX = exports.IS_DARWIN = exports.IS_WINDOWS = void 0;
 const fs_1 = __importDefault(__nccwpck_require__(7147));
 const path = __importStar(__nccwpck_require__(1017));
 exports.IS_WINDOWS = process.platform === 'win32';
@@ -588,131 +520,6 @@ function deleteFolderRecursive(directoryPath) {
     }
 }
 exports.deleteFolderRecursive = deleteFolderRecursive;
-exports.QT_IFW_INSTALL_SCRIPT_QS = `
-function Controller() {
-  installer.autoRejectMessageBoxes();
-
-  // silent install is not an option until QtIFW v3.0.1
-  gui.setSilent(true);
-
-  installer.setMessageBoxAutomaticAnswer("OverwriteTargetDirectory",
-                                         QMessageBox.Yes);
-
-  installer.installationFinished.connect(function() {
-    gui.clickButton(buttons.NextButton);
-  });
-  // Uninstaller
-  installer.uninstallationFinished.connect(function() {
-    gui.clickButton(buttons.NextButton);
-  });
-}
-
-function logCurrentPage() {
-    var pageName = gui.currentPageWidget().objectName;
-    var pagePrettyTitle = gui.currentPageWidget().title;
-    console.log("At page: " + pageName + " ('" + pagePrettyTitle + "')");
-}
-
-Controller.prototype.IntroductionPageCallback = function() {
-  console.log("---- INTRODUCTION PAGE");
-  logCurrentPage();
-  gui.clickButton(buttons.NextButton);
-};
-
-// Unused
-//Controller.prototype.WelcomePageCallback = function() {
-  //console.log("---- WELCOME PAGE");
-  //logCurrentPage();
-  //// click delay because the next button is initially disabled for ~1s
-  //gui.clickButton(buttons.NextButton, 3000);
-//};
-
-//Controller.prototype.CredentialsPageCallback = function() {
-  //console.log("---- CREDENTIAL PAGE");
-  //logCurrentPage();
-  //gui.clickButton(buttons.NextButton);
-//};
-
-Controller.prototype.TargetDirectoryPageCallback = function()
-{
-  console.log("---- TARGET DIRECTORY PAGE");
-  logCurrentPage();
-
-  console.log("User-suplied TargetDir: " + installer.value("TargetDir"));
-
-  // gui.currentPageWidget().TargetDirectoryLineEdit.setText(installer.value("harcoded/path/EnergyPlus");
-  console.log("Target dir: " +
-              gui.currentPageWidget().TargetDirectoryLineEdit.text);
-
-  gui.clickButton(buttons.NextButton);
-};
-
-
-Controller.prototype.LicenseAgreementPageCallback = function() {
-  console.log("---- LICENSE AGREEMENT PAGE");
-  logCurrentPage();
-  var widget = gui.currentPageWidget();
-  if (widget != null) {
-    console.log("Accepting license");
-    var accept = widget.AcceptLicenseRadioButton;
-    if (accept != null) {
-      console.log("Accepting license: checking Radio button");
-      accept.setChecked(true);
-    } else {
-      // QTIFW >= 4.1.0
-      var accept = widget.AcceptLicenseCheckBox;
-      if (accept != null) {
-        console.log("Accepting license: checking Checkbox button");
-        accept.setChecked(true);
-      }
-
-      console.log("Accepting license: button does not exist?!");
-    }
-  }
-  gui.clickButton(buttons.NextButton);
-};
-
-Controller.prototype.StartMenuDirectoryPageCallback = function() {
-  console.log("---- START MENU DIRECTORY PAGE");
-  logCurrentPage();
-
-  // You won't get in this callback if it wasn't already Windows, but let's be explicit & safe
-  if (systemInfo.kernelType == "winnt") {
-    // TODO: extra logging for debug for now
-    console.log("installer StartMenuDir: " + installer.value("StartMenuDir"));
-    console.log("Text: " + gui.currentPageWidget().StartMenuPathLineEdit.text);
-    console.log("AllUsersStartMenuProgramsPath: " + installer.value("AllUsersStartMenuProgramsPath"));
-    console.log("UserStartMenuProgramsPath: " + installer.value("UserStartMenuProgramsPath"));
-    if (installer.value("UseAllUsersStartMenu") === "true") {
-      console.log("Will use the **All** Users Start Menu at: " + installer.value("AllUsersStartMenuProgramsPath"));
-    } else {
-      console.log("Will use this Users' Start Menu at: " + installer.value("UserStartMenuProgramsPath"));
-    }
-  }
-  gui.clickButton(buttons.NextButton);
-};
-
-Controller.prototype.ReadyForInstallationPageCallback = function()
-{
-  console.log("---- READY FOR INSTALLATION PAGE");
-  logCurrentPage();
-  gui.clickButton(buttons.CommitButton);
-};
-
-Controller.prototype.PerformInstallationPageCallback = function()
-{
-  console.log("---- PERFORM INSTALLATION PAGE");
-  logCurrentPage();
-  gui.clickButton(buttons.CommitButton);
-};
-
-Controller.prototype.FinishedPageCallback = function() {
-  console.log("---- FINISHED PAGE");
-  logCurrentPage();
-
-  gui.clickButton(buttons.FinishButton);
-};
-`;
 
 
 /***/ }),
